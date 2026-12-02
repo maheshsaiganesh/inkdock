@@ -32,9 +32,11 @@ from inkdock.hub import Hub   # noqa: E402
 from inkdock.modes import Ctx   # noqa: E402
 
 FPS = 20
-SIDE = 1080                  # clip width; the height fits the device: 840 px for landscape clips, 1160 px when it turns
-CAPTION_H = 120
-SCALE = 0.44                 # the drawn Kindle (2191 px wide in landscape) at this scale fills the clip
+SIDE = 1400                  # clip width; the height fits the device: 1120 px for landscape clips, 1500 px when it turns
+CAPTION_H = 150
+SCALE = 0.6                  # the drawn Kindle (2191 px wide in landscape) at this scale: the screen keeps ~870 of its 1448 px
+LINGER = 1.7                 # every pause on a screen is this much longer than the bare timing, so each view can be read
+F = SIDE / 1080              # overlay sizes were tuned at 1080 px
 BG = (255, 255, 255)
 OUT = ROOT / "docs" / "media"
 WORK = ROOT / ".cache" / "demos"
@@ -56,7 +58,7 @@ def solid(like: Image.Image, v: int) -> Image.Image:
 class Clip:
     """Frames of one clip. The screen content is an upright e-ink frame (L); `device_rot` turns the whole Kindle (for Rotate)."""
 
-    def __init__(self, name: str, height: int = 840):
+    def __init__(self, name: str, height: int = 1120):
         self.name, self.frames, self.height = name, [], height
         self.screen: Image.Image | None = None
         self.landscape = True     # how the device is held
@@ -104,20 +106,21 @@ class Clip:
             for i in range(12):
                 t = i / 12
                 d.line((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, x0 + (x1 - x0) * (t + 1 / 12), y0 + (y1 - y0) * (t + 1 / 12)),
-                       fill=(90, 140, 255, int(30 + 120 * t)), width=12)
+                       fill=(90, 140, 255, int(30 + 120 * t)), width=round(12 * F))
         for (fx, fy), r, a in ripples:
-            d.ellipse((fx - r, fy - r, fx + r, fy + r), outline=(90, 140, 255, a), width=4)
+            d.ellipse((fx - r * F, fy - r * F, fx + r * F, fy + r * F), outline=(90, 140, 255, a), width=round(4 * F))
         for fx, fy in fingers:
-            d.ellipse((fx - 30, fy - 26, fx + 34, fy + 38), fill=(0, 0, 0, 40))                       # a soft shadow
-            d.ellipse((fx - 30, fy - 30, fx + 30, fy + 30), fill=(255, 255, 255, 150), outline=(60, 90, 160, 230), width=3)
+            r = 30 * F
+            d.ellipse((fx - r, fy - r + 4 * F, fx + r + 4 * F, fy + r + 8 * F), fill=(0, 0, 0, 40))     # a soft shadow
+            d.ellipse((fx - r, fy - r, fx + r, fy + r), fill=(255, 255, 255, 150), outline=(60, 90, 160, 230), width=round(3 * F))
         if ring is not None and fingers:
             fx, fy = fingers[0] if len(fingers) == 1 else ((fingers[0][0] + fingers[1][0]) / 2, (fingers[0][1] + fingers[1][1]) / 2)
-            r = 52 if len(fingers) == 1 else 110
-            d.arc((fx - r, fy - r, fx + r, fy + r), -90, -90 + 360 * ring, fill=(90, 140, 255, 235), width=8)
+            r = (52 if len(fingers) == 1 else 110) * F
+            d.arc((fx - r, fy - r, fx + r, fy + r), -90, -90 + 360 * ring, fill=(90, 140, 255, 235), width=round(8 * F))
         out.alpha_composite(ov)
         cd = ImageDraw.Draw(out)
         if self.caption:
-            cd.text((SIDE // 2, self.height - CAPTION_H // 2 - 8), self.caption, font=font(38, "medium"), fill=(30, 30, 32), anchor="mm")
+            cd.text((SIDE // 2, self.height - CAPTION_H // 2 - 10), self.caption, font=font(round(40 * F), "medium"), fill=(30, 30, 32), anchor="mm")
         rgb = out.convert("RGB")
         self.frames.extend([rgb] * n)
 
@@ -125,7 +128,7 @@ class Clip:
     def hold(self, seconds: float, caption: str | None = None) -> None:
         if caption is not None:
             self.caption = caption
-        self.emit(n=max(1, round(seconds * FPS)))
+        self.emit(n=max(1, round(seconds * LINGER * FPS)))
 
     def repaint(self, new: Image.Image, flash: bool, fingers=(), ripple_at=None) -> None:
         """What the panel does: a full refresh flashes (black, then the new picture); a partial one swaps with a brief ghost."""
@@ -186,7 +189,7 @@ class Clip:
         self._cache.clear()
         self.emit()
 
-    def write(self, gif_width: int = 720) -> None:
+    def write(self, gif_width: int = SIDE) -> None:
         WORK.mkdir(parents=True, exist_ok=True)
         tmp = WORK / self.name
         shutil.rmtree(tmp, ignore_errors=True)
@@ -199,8 +202,8 @@ class Clip:
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "slow", "-movflags", "+faststart",
                         str(mp4)], check=True)
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", str(FPS), "-i", str(tmp / "%04d.png"), "-vf",
-                        f"fps=12,scale={gif_width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];"
-                        "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle", "-loop", "0", str(gif)], check=True)
+                        f"fps=15,scale={gif_width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=256:stats_mode=diff[p];"
+                        "[b][p]paletteuse=dither=none:diff_mode=rectangle", "-loop", "0", str(gif)], check=True)
         shutil.rmtree(tmp, ignore_errors=True)
         kb = lambda p: f"{p.stat().st_size // 1024} KB"   # noqa: E731
         print(f"  {mp4.relative_to(ROOT)} ({kb(mp4)}), {gif.relative_to(ROOT)} ({kb(gif)}), {len(self.frames) / FPS:.1f} s")
@@ -283,7 +286,7 @@ def clip_claude(cfg: dict) -> Clip:
 
 
 def clip_rotate(hub: Hub) -> Clip:
-    c = Clip("rotate", height=1160)
+    c = Clip("rotate", height=1500)
     c.screen = shot(hub, "weather")
     c.hold(1.0, "Hold one finger for 3 seconds to rotate")
     c.press([(500, 500)], 2.2, shot(hub, "weather", landscape=False))

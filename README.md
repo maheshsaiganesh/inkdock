@@ -13,7 +13,7 @@ Claude Code with tap-to-approve · a mirror of your screen. Like iPhone StandBy,
 ![Windows | macOS](https://img.shields.io/badge/host-Windows%20%7C%20macOS-555)
 ![Kindle firmware 5.x](https://img.shields.io/badge/Kindle-jailbroken%2C%20firmware%205.x-222)
 
-<img src="docs/media/tour.gif" alt="Tapping through the views on a Kindle: PC stats, weather with now playing, the week, live buses, Claude Code" width="720">
+<img src="docs/media/tour.gif" alt="Tapping through the views on a Kindle: PC stats, weather with now playing, the week, live buses, Claude Code" width="860">
 
 [Features](#features) · [Demos](#demos) · [Quick start](#quick-start) · [Compatibility](#compatibility) · [Documentation](#documentation) · [How it works](#how-it-works) · [Contributing](#contributing)
 
@@ -44,12 +44,43 @@ Unplug it and it is a normal Kindle again after 15 seconds.
 ## Demos
 
 Simulated clips: every picture is the real renderer's output, and every tap goes through the same code a real tap reaches.
+Click one to play it (MP4 versions are in [`docs/media/`](docs/media)).
 
-| Control Center | Calendar toggle | Claude Code: Allow / Deny |
-|:-:|:-:|:-:|
-| <img src="docs/media/control-center.gif" width="320" alt="Swipe down for the Control Center, raise the brightness, toggle airplane mode"> | <img src="docs/media/calendar.gif" width="320" alt="Tapping Day, Reminders and Assignments in the calendar toggle"> | <img src="docs/media/claude.gif" width="320" alt="Claude asks permission and the request is allowed with a tap"> |
-| **Tap a bus stop** | **Hold to rotate** | **Screen mirror** |
-| <img src="docs/media/bus.gif" width="320" alt="Tapping a stop on the live bus map shows its arrivals"> | <img src="docs/media/rotate.gif" width="240" alt="Holding one finger rotates the dashboard to portrait"> | <img src="docs/media/mirror.gif" width="320" alt="Holding two fingers mirrors the PC screen"> |
+<details>
+<summary><b>▶ The Control Center</b>: swipe down from the top for brightness, airplane mode, rotate, flip, USB drive and exit</summary>
+<br>
+<img src="docs/media/control-center.gif" width="820" alt="Swiping down opens the Control Center; tapping + raises the brightness; airplane mode turns on; the menu closes">
+</details>
+
+<details>
+<summary><b>▶ The calendar toggle</b>: Day, Week, Reminders and Assignments in one tab</summary>
+<br>
+<img src="docs/media/calendar.gif" width="820" alt="Tapping Day, Reminders, Assignments and Week in the calendar toggle bar">
+</details>
+
+<details>
+<summary><b>▶ Claude Code</b>: approve a request by tapping Allow on the Kindle</summary>
+<br>
+<img src="docs/media/claude.gif" width="820" alt="Claude Code asks permission to run a command; tapping Allow answers it">
+</details>
+
+<details>
+<summary><b>▶ Live buses</b>: tap a stop on the map to see what is coming</summary>
+<br>
+<img src="docs/media/bus.gif" width="820" alt="Tapping a stop on the live Ohio State bus map shows its arrivals">
+</details>
+
+<details>
+<summary><b>▶ Rotate</b>: hold one finger for 3 seconds; every view has a portrait layout</summary>
+<br>
+<img src="docs/media/rotate.gif" width="560" alt="Holding one finger rotates the dashboard; the Kindle turns to portrait">
+</details>
+
+<details>
+<summary><b>▶ Screen mirror</b>: hold two fingers for 3 seconds to see your PC's screen</summary>
+<br>
+<img src="docs/media/mirror.gif" width="820" alt="Holding two fingers opens a mirror of the PC's screen and the same hold goes back">
+</details>
 
 <details>
 <summary><b>Screenshots of every view</b></summary>
