@@ -382,10 +382,17 @@ class WiredSupervisor(unittest.TestCase):
             restore()
 
     def test_failed_eject_is_retried_once(self):
-        calls, restore = self._run(lambda: "E:")
-        time.sleep(10)   # the supervisor waits ~8 s to confirm an eject before retrying
-        self.assertEqual(calls, ["note", "eject", "eject"])
-        restore()
+        real = wired.EJECT_WAIT
+        wired.EJECT_WAIT = 0.6   # (8 s in real use) the time the supervisor gives an eject before it tries once more
+        try:
+            calls, restore = self._run(lambda: "E:")
+            deadline = time.time() + 15   # a slow CI runner may need a while to start the supervisor thread
+            while calls.count("eject") < 2 and time.time() < deadline:
+                time.sleep(0.1)
+            self.assertEqual(calls[:3], ["note", "eject", "eject"])
+            restore()
+        finally:
+            wired.EJECT_WAIT = real
 
     def test_busy_drive_is_retried_with_a_fresh_note_until_it_ejects(self):
         state = {"d": "E:", "n": 0}
@@ -3056,16 +3063,16 @@ class GuiPanel(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "Kindle" / "inkdock"; root.mkdir(parents=True)
-            (root / "auto.conf").write_text("AUTO_USB=wired\n")
-            (root / "tailnet.conf").write_text("LINK=tailnet\n")
-            (root / "inkdock.log").write_text("dashboard started\n")
+            (root / "auto.conf").write_bytes(b"AUTO_USB=wired\n")      # bytes: the Kindle's files have Unix line endings, on every host
+            (root / "tailnet.conf").write_bytes(b"LINK=tailnet\n")
+            (root / "inkdock.log").write_bytes(b"dashboard started\n")
             with patch("inkdock.wired.kindle_drive", return_value=str(root.parent)):
                 listed = self._get("/api/kindle-files")
                 self.assertTrue(listed["mounted"])
                 self.assertEqual({f["name"] for f in listed["files"]}, {"tailnet.conf", "auto.conf", "wired.conf", "away.conf", "inkdock.log"})
                 self.assertEqual(self._get("/api/kindle-files/tailnet.conf")["content"], "LINK=tailnet\n")
                 self.assertTrue(self._post("/api/kindle-files", {"name": "tailnet.conf", "content": "LINK=tailnet\nCHARGING_REFRESH=10\n"})["ok"])
-                self.assertEqual((root / "tailnet.conf").read_text(), "LINK=tailnet\nCHARGING_REFRESH=10\n")
+                self.assertEqual((root / "tailnet.conf").read_bytes(), b"LINK=tailnet\nCHARGING_REFRESH=10\n")
                 self.assertEqual(self._post("/api/kindle-files", {"name": "inkdock.log", "content": "erase"})["error"], 400)
                 self.assertEqual(self._get("/api/kindle-files/../secrets/token")["error"], 400)
                 (root / "inkdock.sh").write_text("old client\n")

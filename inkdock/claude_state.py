@@ -261,16 +261,15 @@ class ClaudeState:
 
     @staticmethod
     def _alive(pid) -> bool:
+        """Is the hook process that asked still waiting? (Not os.kill(pid, 0): on Windows that TERMINATES the process.)"""
         try:
             pid = int(pid)
-            if pid <= 0:
-                return False
-            os.kill(pid, 0)
-            return True
-        except (ValueError, TypeError, ProcessLookupError):
+        except (ValueError, TypeError):
             return False
-        except (PermissionError, OSError):
-            return True
+        if pid <= 0:
+            return False
+        import psutil
+        return psutil.pid_exists(pid)
 
     def _requests(self) -> list:
         out = []

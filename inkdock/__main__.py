@@ -246,8 +246,8 @@ def cmd_watch_kindle(args) -> int:
     lock = Path(__file__).resolve().parent.parent / ".cache" / "watch.pid"
     try:
         other = int(lock.read_text().strip())
-        if other != os.getpid():
-            os.kill(other, 0)
+        import psutil   # (not os.kill(pid, 0): on Windows that would terminate the other process)
+        if other != os.getpid() and psutil.pid_exists(other):
             print(f"already running (pid {other}); exiting")
             return 0
     except (OSError, ValueError):

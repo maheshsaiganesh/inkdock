@@ -1107,6 +1107,10 @@ SCREEN_ON=0; TS_HOST_CUR="$TN.2"; : > $M/curl.args; fetch_frame weather landscap
 check "no mirror: the Mac's pictures are taken as before" "$? $(grep -c . $M/curl.args) $TS_HOST_CUR" "0 1 $TN.2"
 NAV_FETCH=0; SERVER_HOST=""; TS_MAC_HOST=""; TS_HOST_CUR=""; rm -f $M/pc.up
 
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) ts_unix=0 ;; *) ts_unix=1 ;; esac
+if [ "$ts_unix" = 0 ]; then
+  echo "== Tailscale client: SKIPPED on Windows (the fake daemon needs a Unix-domain socket; the Kindle is Linux, and the macOS run covers it)"
+else
 echo "== Tailscale client: start, one-time key, state kept in RAM and saved back, stop"
 TS_DIR=$M/src/ts; TS_RUN=$M/base/ts; rm -rf $TS_DIR $TS_RUN; mkdir -p $TS_DIR
 LINK=tailnet; ts_start; check "no binaries on the Kindle: a clear log line, no start" "$? $(grep -c 'inkdock/ts/tailscaled and tailscale are not on the Kindle' $LOG)" "1 1"
@@ -1144,6 +1148,7 @@ ts_stop; rm -f $M/ts.needlogin
 : > $M/ts.crash; ts_start; rc=$?
 check "a daemon that dies at start (e.g. the kernel is too old for this build) is reported with its last words" "$rc $(grep -c 'the daemon did not start: .*kernel too old' $LOG)$([ -f $STATE/ts.pid ] && echo pid)" "1 1"
 rm -f $M/ts.crash
+fi
 echo 0 > $ST/wireless; rm -f $STATE/air.forced $STATE/air.prev; air_need_wifi
 check "airplane mode is switched off for the wireless dashboard" "$(cat $ST/wireless)$([ -f $STATE/air.forced ] && echo marked)" "1marked"
 air_restore; check "and put back on exit" "$(cat $ST/wireless)$([ -f $STATE/air.forced ] && echo marked)" "0"
