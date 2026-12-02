@@ -1,0 +1,33 @@
+# secrets and per-user config: NEVER commit
+secrets/
+config.toml
+config.toml.bak*
+.env
+*.pem
+*.key
+# files that live in the cloud-synced folder shared between computers (they hold calendar data and a private feed URL)
+shared.toml
+shared-settings.json*
+calendar.json*
+canvas_feed
+# generated / local
+.venv/
+dist/
+logs/
+.cache/
+__pycache__/
+*.pyc
+backup/
+# your own notes, device logs and diagnostics (they contain device IDs, MAC addresses, paths, location): keep them in private/
+private/
+docs/layout-options/
+
+# macOS
+.DS_Store
+
+# personal Claude Code permission rules
+.claude/settings.local.json
+
+# Windows
+Thumbs.db
+desktop.ini

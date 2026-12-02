@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>InkDock</title>
+<style>
+:root{--bg:#f4f4f6;--card:#fff;--fg:#1c1c1e;--mu:#6b6b72;--ac:#0a62e0;--acfg:#fff;--ok:#1c8a3a;--warn:#b86e00;--bad:#c4281c;--bd:#e0e0e5;--soft:#f0f0f4;--sh:0 1px 2px rgba(0,0,0,.05)}
+@media(prefers-color-scheme:dark){:root{--bg:#131316;--card:#1f1f24;--fg:#f1f1f4;--mu:#9a9aa3;--ac:#4d9bff;--acfg:#08111f;--ok:#4cc96b;--warn:#f0a63a;--bad:#ff6b60;--bd:#33333a;--soft:#2a2a31;--sh:none}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+button,select,input,textarea{font:inherit;color:inherit}
+/* header */
+.top{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--bd);display:flex;align-items:center;gap:20px;padding:0 20px;height:56px}
+.brand{font-weight:700;font-size:16px;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
+.logo{width:22px;height:22px;border-radius:6px;background:var(--fg);position:relative}.logo:after{content:"";position:absolute;inset:5px 4px;border-radius:2px;background:var(--card)}
+.tabs{display:flex;gap:4px;height:100%}.tab{background:none;border:0;border-bottom:2px solid transparent;padding:0 14px;cursor:pointer;color:var(--mu);font-weight:600}
+.tab.on{color:var(--fg);border-color:var(--ac)}.tab:hover{color:var(--fg)}
+.sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:99px;background:var(--soft);font-weight:600;font-size:13px;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--mu)}.ok .dot{background:var(--ok)}.waiting .dot{background:var(--warn)}.problem .dot{background:var(--bad)}
+/* layout */
+main{max-width:1180px;margin:0 auto;padding:22px 20px 60px}.pane{display:none}.pane.on{display:block}
+.grid{display:grid;gap:18px}.g2{grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr);align-items:start}
+.gs{display:block;column-width:340px;column-gap:18px}.gs>.card{break-inside:avoid;margin-bottom:18px}.gs>.card.span{column-span:all}
+@media(max-width:900px){.g2{grid-template-columns:1fr}.g2>.grid{grid-template-columns:1fr}.top{gap:10px;padding:0 12px}.brand span.t{display:none}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px;box-shadow:var(--sh)}
+.card h2{margin:0 0 4px;font-size:15px}.card .sub{margin:0 0 14px;color:var(--mu);font-size:13px}
+.hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:12px}.hd h2{margin:0}
+.mu{color:var(--mu)}.sm{font-size:12px}
+/* controls */
+.btn{border:1px solid var(--bd);background:var(--card);border-radius:9px;padding:7px 14px;cursor:pointer;font-weight:600}
+.btn:hover{background:var(--soft)}.btn.pri{background:var(--ac);border-color:var(--ac);color:var(--acfg)}.btn.pri:hover{filter:brightness(1.08)}
+.btn.sm{padding:4px 10px;font-size:13px}.btn[disabled]{opacity:.5;cursor:default}
+.seg{display:inline-flex;background:var(--soft);border-radius:10px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:none;border-radius:8px;padding:6px 14px;cursor:pointer;color:var(--mu);font-weight:600}
+.seg button.on{background:var(--card);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+select,input[type=text],input[type=number]{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:6px 10px;min-width:0}
+input[type=number]{width:86px}input[type=text]{width:100%;max-width:230px}
+textarea{width:100%;min-height:250px;resize:vertical;background:var(--soft);border:1px solid var(--bd);border-radius:9px;padding:10px;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}
+.sw{position:relative;display:inline-block;width:42px;height:24px;flex:none}.sw input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer;z-index:1}
+.sw i{position:absolute;inset:0;background:var(--bd);border-radius:99px;transition:.15s}.sw i:after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.sw input:checked+i{background:var(--ac)}.sw input:checked+i:after{transform:translateX(18px)}
+.chip{border:1px solid var(--bd);background:var(--card);border-radius:99px;padding:4px 12px;cursor:pointer;font-weight:600;color:var(--mu)}.chip.on{background:var(--ac);border-color:var(--ac);color:var(--acfg)}
+/* preview */
+.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.tools.b{margin-top:14px;justify-content:space-between}
+.stage{margin-top:14px;display:flex;justify-content:center;background:var(--soft);border-radius:12px;padding:14px}
+#pv{display:block;border:1px solid var(--bd);border-radius:6px;background:#fff;object-fit:contain;aspect-ratio:1448/1072;width:min(100%,860px);max-height:72vh}
+#pv.portrait{aspect-ratio:1072/1448;width:auto;height:min(72vh,820px)}
+.lab{display:flex;align-items:center;gap:8px;color:var(--mu);font-weight:600;font-size:13px}
+/* rows */
+.row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:11px 0;border-top:1px solid var(--bd)}.row:first-of-type{border-top:0;padding-top:2px}
+.row .l{min-width:0}.row .l b{font-weight:600;display:block}.row .l span{color:var(--mu);font-size:12.5px;display:block}
+.kv{display:flex;justify-content:space-between;gap:14px;padding:6px 0}.kv span:first-child{color:var(--mu)}.kv span:last-child{text-align:right;font-weight:600}
+.unit{color:var(--mu);font-size:12.5px;margin-left:6px}
+/* health */
+.hi{display:flex;gap:12px;padding:13px 0;border-top:1px solid var(--bd);align-items:flex-start}.hi:first-of-type{border-top:0}
+.ic{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;color:#fff;background:var(--mu);margin-top:1px}
+.ic.y{background:var(--ok)}.ic.n{background:var(--bad)}.ic.i{background:var(--warn)}
+.hi .tx{flex:1;min-width:0}.hi .tx b{display:block;font-weight:600}.hi .tx span{color:var(--mu);font-size:13px}
+.note{background:var(--soft);border-radius:10px;padding:10px 12px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.srt{display:flex;align-items:center;gap:10px;padding:9px 10px;margin:0 0 7px;border:1px solid var(--bd);border-radius:10px;background:var(--card);cursor:grab;user-select:none;-webkit-user-select:none}
+.srt:hover{border-color:var(--mu)}.srt.drag{opacity:.4}.srt.off .nm{color:var(--mu)}.srt.off{background:var(--soft)}
+.grip{color:var(--mu);letter-spacing:-3px;font-size:15px;line-height:1;cursor:grab}.srt .nm{flex:1;font-weight:600}.srt .tag{font-size:11.5px;color:var(--mu);font-weight:500}
+.loop{display:flex;align-items:center;gap:8px;color:var(--mu);font-size:12px;margin:2px 4px 0}.loop:before,.loop:after{content:"";flex:1;border-top:1px dashed var(--bd)}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:10px;max-width:min(92vw,560px);white-space:pre-line;display:none;z-index:9;box-shadow:0 6px 24px rgba(0,0,0,.3)}
+</style></head><body>
+<header class="top">
+  <div class="brand"><span class="logo"></span><span class="t">InkDock</span></div>
+  <nav class="tabs" id="tabs"><button class="tab on" data-t="dashboard">Dashboard</button><button class="tab" data-t="settings">Settings</button><button class="tab" data-t="system">System</button></nav>
+  <div class="sp"></div>
+  <span class="pill" id="pill"><span class="dot"></span><span id="pt">Connecting…</span></span>
+  <button class="btn pri" id="fixbtn" onclick="act('fix_all')" title="Checks everything between this computer and the Kindle and repairs what it can">Fix / Resume</button>
+</header>
+<main>
+<!-- ============ DASHBOARD ============ -->
+<section class="pane on" id="p-dashboard"><div class="grid g2">
+  <div class="grid" style="align-content:start">
+  <div class="card">
+    <div class="hd"><h2>Live preview</h2><span class="mu sm" id="pn"></span></div>
+    <div class="tools"><div class="seg" id="views"></div><div class="seg" id="calv" style="display:none"></div></div>
+    <div class="stage"><img id="pv" alt="Preview of the Kindle screen"></div>
+    <div class="tools b">
+      <div class="tools">
+        <div class="seg" id="orient"><button class="on" data-o="landscape">Landscape</button><button data-o="portrait">Portrait</button></div>
+        <button class="btn sm" onclick="rot()" title="Turn the preview">⟳ Rotate</button>
+        <label class="lab">Flip 180 <span class="sw"><input type="checkbox" id="pf"><i></i></span></label>
+        <label class="lab">Auto-refresh <span class="sw"><input type="checkbox" id="pa" checked><i></i></span></label>
+      </div>
+      <div class="tools"><button class="btn" onclick="act('wireless_refresh')" title="Queues fresh data without opening an inbound connection to the Kindle">Request wireless update</button><button class="btn" onclick="act('client_update')" title="Offers the verified Kindle client on its next secure wireless check">Update Kindle client</button><select id="pmin" title="How long the Kindle keeps it"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="30">30 min</option><option value="60">1 hour</option><option value="240">4 hours</option></select>
+        <button class="btn pri" onclick="show()">Show on Kindle</button></div>
+    </div>
+    <p class="mu sm" style="margin:12px 0 0">Request wireless update queues fresh data for the Kindle's next secure check; it does not open an inbound connection to the Kindle. Update Kindle client offers only the verified dashboard script, checks its hash, and keeps the previous copy for rollback. Show on Kindle pins the view on this host and its trusted peer, then the Kindle picks it up on its next fetch. Rotate and Flip only turn the preview; the Kindle keeps its own orientation and Flip setting. While a view is pinned the Kindle ignores tap navigation.</p>
+  </div>
+    <div class="card"><div class="hd"><h2>This computer</h2><span class="mu sm" id="hostn"></span></div><div id="sens"></div></div>
+  </div>
+  <div class="grid" style="align-content:start">
+    <div class="card"><div class="hd"><h2>On the Kindle</h2></div><div id="now"></div><div id="pinrow"></div></div>
+    <div class="card"><div class="hd"><h2>Carousel</h2><span class="mu sm">tap left / right on the Kindle</span></div>
+      <p class="sub">Drag to reorder, switch a screen off to skip it. The list loops: after the last screen it returns to the first.</p>
+      <div id="car"></div><div class="loop">back to the top</div></div>
+  </div>
+</div></section>
+
+<!-- ============ SETTINGS ============ -->
+<section class="pane" id="p-settings">
+  <div class="note" id="restartnote" style="display:none"><span>Some changes need a server restart to take effect.</span><button class="btn sm pri" onclick="act('restart',true)">Restart now</button></div>
+  <div class="grid gs" id="cfg"></div>
+</section>
+
+<!-- ============ SYSTEM ============ -->
+<section class="pane" id="p-system"><div class="grid gs">
+  <div class="card span"><div class="hd"><h2>Health &amp; repair</h2><button class="btn pri sm" onclick="act('fix_all')">Fix everything</button></div>
+    <p class="sub">If the Kindle stops updating, open this app on the computer it is plugged into and press <b>Fix / Resume</b>. It works the same on a Mac and a PC.</p><div id="health"></div></div>
+  <div class="card"><div class="hd"><h2>Security check</h2><button class="btn sm" onclick="sec()">Re-check</button></div><div id="sec"></div></div>
+  <div class="card"><div class="hd"><h2>Maintenance</h2></div><p class="sub">Safe to use any time.</p>
+    <div class="btns"><button class="btn" onclick="act('clear_cache')">Clear caches</button><button class="btn" onclick="act('eject')">Eject Kindle drive</button>
+    <button class="btn" onclick="act('calendar_test')">Test calendar access</button><button class="btn" onclick="act('restart',true)">Restart server</button></div></div>
+  <div class="card"><div class="hd"><h2>Kindle files</h2><button class="btn sm" onclick="kfiles()">Refresh</button></div>
+    <p class="sub" id="kfstate">Connect the Kindle in USB-drive mode to inspect these files.</p><div id="kflist"></div>
+    <div id="kfedit" style="display:none;margin-top:14px"><div class="hd"><h2 id="kftitle"></h2><span class="mu sm" id="kfhelp"></span></div>
+      <textarea id="kfcontent" spellcheck="false" aria-label="Kindle file contents"></textarea><div class="btns" style="margin-top:10px"><button class="btn pri" id="kfsave" onclick="saveKfile()">Save to Kindle</button><button class="btn" onclick="closeKfile()">Close</button></div></div>
+    <div class="note" style="margin-top:14px"><span>Install this checkout's verified client over USB. The old copy becomes <span class="sm">inkdock.sh.prev</span>.</span><button class="btn sm" onclick="installUsbClient()">Install Kindle client</button></div>
+    <p class="mu sm" style="margin:0">Only the four dashboard profiles are editable. The Kindle log is read-only; secrets, Tailscale state, frames, and every other path remain unavailable.</p></div>
+  <div class="card"><div class="hd"><h2>About</h2></div><div id="about"></div></div>
+</div></section>
+</main>
+<div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id),H={'X-InkDock':'1','Content-Type':'application/json'};
+const post=(u,b)=>fetch(u,{method:'POST',headers:H,body:JSON.stringify(b||{})}).then(r=>r.json());
+const get=u=>fetch(u).then(r=>r.json());
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function say(t,ms=6000){const m=$('toast');m.textContent=t;m.style.display='block';clearTimeout(say.t);say.t=setTimeout(()=>m.style.display='none',ms)}
+const ago=s=>s==null?'never':s<90?s+' s ago':Math.round(s/60)+' min ago';
+const LABEL={performance:'Performance',weather:'Weather',bus:'Bus',calendar:'Calendar',claude:'Claude'},CAL={day:'Day',week:'Week',agenda:'Reminders',assignments:'Assignments'};
+let st={},view='performance',orient='landscape',calview='day',busy=false,again=false,cfgDone=false;
+
+/* ---- tabs ---- */
+function tab(t){document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t==t));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id=='p-'+t));
+ history.replaceState(null,'','#'+t);if(t=='system'){hlth();sec();kfiles()}if(t=='settings'&&!cfgDone)cfg()}
+$('tabs').onclick=e=>{if(e.target.dataset.t)tab(e.target.dataset.t)};
+
+/* ---- preview ---- */
+function seg(el,items,cur,fn){el.innerHTML=items.map(([k,l])=>`<button data-k="${k}" class="${k==cur?'on':''}">${l}</button>`).join('');el.onclick=e=>{if(e.target.dataset.k){fn(e.target.dataset.k)}}}
+function drawViews(){seg($('views'),(st.modes||['performance','weather','bus','calendar']).map(m=>[m,LABEL[m]||m]),view,v=>{view=v;drawViews();prev()});
+ const c=$('calv');c.style.display=view=='calendar'?'inline-flex':'none';seg(c,Object.entries(CAL),calview,async v=>{calview=v;await post('/api/calview',{view:v});drawViews();prev()})}
+function rot(){orient=orient=='landscape'?'portrait':'landscape';syncO();prev()}
+function syncO(){document.querySelectorAll('#orient button').forEach(b=>b.classList.toggle('on',b.dataset.o==orient));$('pv').classList.toggle('portrait',orient=='portrait')}
+$('orient').onclick=e=>{if(e.target.dataset.o){orient=e.target.dataset.o;syncO();prev()}};$('pf').onchange=prev;
+async function prev(){if(busy){again=true;return}busy=true;$('pn').textContent='rendering…';
+ try{const r=await fetch(`/preview/${view}.png?orient=${orient}&flip=${$('pf').checked?1:0}&t=${Date.now()}`);if(!r.ok)throw 0;
+  const u=URL.createObjectURL(await r.blob()),old=$('pv').src;$('pv').src=u;if(old.startsWith('blob:'))URL.revokeObjectURL(old);
+  $('pn').textContent=`rendered in ${(r.headers.get('X-Render-Ms')/1000).toFixed(1)} s`}catch(e){$('pn').textContent='render failed'}
+ busy=false;if(again){again=false;prev()}}
+async function show(){const r=await post('/api/pin',{mode:view,minutes:+$('pmin').value});if(r.error)return say(r.error);const where=r.relay?'this host and its trusted peer':'this host';say(`Pinned ${LABEL[view]||view} on ${where} for ${$('pmin').selectedOptions[0].text}.${r.waiting?' It will appear when the Kindle next fetches.':' It should appear on the next Kindle refresh.'}`);stat()}
+async function unpin(){const r=await post('/api/pin',{mode:null});say(r.error?r.error:'Back to automatic');stat()}
+
+/* ---- status ---- */
+const kv=(k,v)=>`<div class="kv"><span>${k}</span><span>${v}</span></div>`;
+async function stat(){try{st=await get('/api/status');const l=st.last_request;
+ $('now').innerHTML=kv('Showing',l?`${esc(LABEL[l.showing]||l.showing)} · ${l.landscape?'landscape':'portrait'}`:'nothing yet')+kv('Last picture',l?ago(l.age_s):'never')
+  +kv('Cable',st.link.up?`up · ${esc(st.link.interface)}`:'not connected')+kv('Server',`${st.server.rss_mb} MB · ${Math.round(st.server.uptime_s/60)} min up`);
+ $('pinrow').innerHTML=st.pinned?`<div class="note" style="margin:12px 0 0"><span>Pinned: <b>${esc(LABEL[st.pinned.mode]||st.pinned.mode)}</b> · ${Math.ceil(st.pinned.left_s/60)} min left</span><button class="btn sm" onclick="unpin()">Release</button></div>`:'';
+ const ab=st.about||{};$('about').innerHTML=kv('System',esc(ab.platform))+kv('Python',esc(ab.python))+kv('Kindle script',(st.client&&st.client.version)?`${esc(st.client.version)}${st.client.repo&&st.client.version!==st.client.repo?` · this checkout has ${esc(st.client.repo)}`:''}`:(st.last_request?'older client (sends no version)':'no Kindle seen yet'))+kv('Control panel',esc(ab.panel))+kv('Config file',`<span class="sm">${esc(ab.config)}</span>`)+kv('Server log',`<span class="sm">${esc(ab.log)}</span>`);
+ const x=st.sensors||{};$('hostn').textContent=st.host=='mac'?'Mac':'PC';
+ $('sens').innerHTML=kv('CPU',x.cpu_pct+' %')+kv('Memory',x.ram_pct+' %')+(x.gpu_pct!==undefined?kv('GPU',x.gpu_pct==null?'n/a':x.gpu_pct+' %')+kv('Chip temperature',x.die_c==null?'n/a':Math.round(x.die_c)+' °C')+kv('Fans',x.fans.length?x.fans.map(f=>f?f+' rpm':'off').join(' · '):'none'):'');
+ if(!$('views').children.length||$('views').dataset.n!=(st.modes||[]).length){$('views').dataset.n=(st.modes||[]).length;view=st.modes&&st.modes.includes(view)?view:'performance';calview=st.cal_view||calview;drawViews();syncO();prev()}
+ else if(st.cal_view&&st.cal_view!=calview){calview=st.cal_view;drawViews()}
+}catch(e){}}
+
+/* ---- sortable list (carousel + idle rotation): drag to reorder, switch to skip ---- */
+function sortable(el,items,onChange){el.innerHTML='';let dragEl=null;
+ for(const it of items){const row=document.createElement('div');row.className='srt'+(it.on?'':' off');row.draggable=true;row.dataset.id=it.id;
+  row.innerHTML=`<span class="grip" title="Drag to reorder">⋮⋮</span><span class="nm">${esc(it.label)}</span>${it.tag?`<span class="tag">${esc(it.tag)}</span>`:''}<label class="sw"><input type="checkbox" ${it.on?'checked':''}><i></i></label>`;
+  row.querySelector('input').onchange=e=>{row.classList.toggle('off',!e.target.checked);fire()};
+  row.ondragstart=e=>{dragEl=row;row.classList.add('drag');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',it.id)};
+  row.ondragend=()=>{row.classList.remove('drag');dragEl=null;fire()};
+  row.ondragover=e=>{e.preventDefault();if(!dragEl||dragEl===row)return;const r=row.getBoundingClientRect();row.parentNode.insertBefore(dragEl,e.clientY>r.top+r.height/2?row.nextSibling:row)};
+  el.append(row)}
+ function fire(){const rows=[...el.children];onChange(rows.map(r=>r.dataset.id),rows.filter(r=>r.querySelector('input').checked).map(r=>r.dataset.id))}}
+const NAME={auto:'Auto (smart)',...LABEL};
+async function car(){const c=await get('/api/carousel');
+ sortable($('car'),c.items.map(i=>({id:i.id,label:NAME[i.id]||i.id,on:i.enabled,tag:i.id=='auto'?'picks for you':''})),async(order,enabled)=>{
+  const r=await post('/api/carousel',{order,enabled});if(r.error){say(r.error);car()}else say('Carousel saved: '+r.active.map(m=>NAME[m]||m).join(' → '))})}
+
+/* ---- health ---- */
+async function hlth(){try{const h=await get('/api/health');
+ $('pill').className='pill '+h.state;$('pt').textContent=h.summary+(h.state=='ok'&&h.showing?` · ${LABEL[h.showing]||h.showing}`:'');
+ $('fixbtn').className='btn '+(h.state=='problem'?'pri':'');
+ $('health').innerHTML=h.items.map(i=>`<div class="hi"><span class="ic ${i.ok===true?'y':i.ok===false?'n':'i'}">${i.ok===true?'✓':i.ok===false?'!':'•'}</span><div class="tx"><b>${esc(i.title)}</b><span>${esc(i.detail)}</span></div>${i.fix?`<button class="btn sm" onclick="act('${i.fix}')">${esc(i.fix_label)}</button>`:''}</div>`).join('')}catch(e){$('pt').textContent='Server not reachable'}}
+async function sec(){const r=await get('/api/security');$('sec').innerHTML=r.map(c=>`<div class="hi"><span class="ic ${c.ok===true?'y':c.ok===false?'n':'i'}">${c.ok===true?'✓':c.ok===false?'!':'i'}</span><div class="tx"><b>${esc(c.name)}</b><span>${esc(c.detail)}</span></div></div>`).join('')}
+async function act(n,confirmIt){if(confirmIt&&!confirm('Restart the server? The Kindle reconnects by itself in under a minute.'))return;say('Working…',20000);
+ try{const r=await post('/api/action',{name:n});say(r.result||r.error||'Done',9000)}catch(e){say(n=='restart'?'Restarting…':'Request failed')}setTimeout(()=>{stat();hlth()},1500)}
+
+/* ---- Kindle USB files: fixed allowlist; never a general file browser ---- */
+let kfile='';
+async function kfiles(){try{const r=await get('/api/kindle-files');$('kfstate').textContent=r.mounted?'Kindle drive connected. Open a file to inspect or edit it.':'Connect the Kindle in USB-drive mode to inspect these files.';
+ $('kflist').innerHTML=r.files.map(f=>`<div class="row"><div class="l"><b>${esc(f.label)} ${f.exists?'':'<span class="mu sm">(not present)</span>'}</b><span>${esc(f.help)}</span></div><button class="btn sm" data-kf="${esc(f.name)}">${f.editable?'Open':'View log'}</button></div>`).join('');
+ document.querySelectorAll('[data-kf]').forEach(b=>b.onclick=()=>openKfile(b.dataset.kf));if(!r.mounted)closeKfile()}catch(e){$('kfstate').textContent='Could not inspect the Kindle drive.'}}
+async function openKfile(name){try{const f=await get('/api/kindle-files/'+encodeURIComponent(name));if(f.error)return say(f.error);kfile=f.name;$('kftitle').textContent=f.label;$('kfhelp').textContent=f.help;$('kfcontent').value=f.content;$('kfcontent').readOnly=!f.editable;$('kfsave').style.display=f.editable?'':'none';$('kfedit').style.display='block'}catch(e){say('Could not open that Kindle file')}}
+function closeKfile(){kfile='';$('kfedit').style.display='none';$('kfcontent').value=''}
+async function saveKfile(){if(!kfile)return;try{const r=await post('/api/kindle-files',{name:kfile,content:$('kfcontent').value});if(r.error)return say(r.error);say('Saved to the Kindle. Eject or Hand back when you are finished.');kfiles()}catch(e){say('Could not save that Kindle file')}}
+async function installUsbClient(){say('Installing verified Kindle client…',20000);try{const r=await post('/api/action',{name:'install_client_usb'});say(r.result||r.error||'Done',9000);kfiles()}catch(e){say('Client install failed')}}
+
+/* ---- settings ---- */
+async function cfg(){const c=await get('/api/config');cfgDone=true;const groups={};for(const[k,f]of Object.entries(c))(groups[f.group]??=[]).push([k,f]);
+ const root=$('cfg');root.innerHTML='';
+ for(const[g,fs]of Object.entries(groups)){const card=document.createElement('div');card.className='card';card.innerHTML=`<div class="hd"><h2>${esc(g)}</h2></div>`;
+  for(const[k,f]of fs){const row=document.createElement('div');row.className='row';const l=document.createElement('div');l.className='l';
+   l.innerHTML=`<b>${esc(f.label)}${f.restart?' <span class="mu sm" title="needs a restart">↻</span>':''}</b>${f.help?`<span>${esc(f.help)}</span>`:''}`;row.append(l);
+   const save=async v=>{const r=await post('/api/config',{key:k,value:v});if(r.error)say(r.error);else{say('Saved');if(r.restart_needed)$('restartnote').style.display='flex'}};let ctl;
+   if(f.type=='bool'){ctl=document.createElement('label');ctl.className='sw';ctl.innerHTML=`<input type="checkbox" ${f.value?'checked':''}><i></i>`;ctl.firstChild.onchange=e=>save(e.target.checked)}
+   else if(f.type=='multi'){ctl=document.createElement('div');ctl.style.cssText='display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end';const cur=new Set(f.value);
+    for(const o of f.options){const b=document.createElement('button');b.className='chip'+(cur.has(o)?' on':'');b.textContent=LABEL[o]||o;b.onclick=()=>{cur.has(o)?cur.delete(o):cur.add(o);b.classList.toggle('on');save([...cur])};ctl.append(b)}}
+   else if(f.type=='order'){ctl=document.createElement('div');ctl.style.cssText='min-width:210px';const cur=[...f.value,...f.options.filter(o=>!f.value.includes(o))];
+    sortable(ctl,cur.map(o=>({id:o,label:LABEL[o]||o,on:f.value.includes(o)})),(order,en)=>save(en))}
+   else if(f.type=='select'){ctl=document.createElement('select');ctl.innerHTML=f.options.map(o=>`<option ${o==f.value?'selected':''}>${o}</option>`).join('');ctl.onchange=e=>save(e.target.value)}
+   else if(f.type=='int'){ctl=document.createElement('span');ctl.innerHTML=`<input type="number" min="1" value="${esc(f.value)}">${f.unit?`<span class="unit">${f.unit}</span>`:''}`;ctl.firstChild.onchange=e=>save(+e.target.value)}
+   else{ctl=document.createElement('input');ctl.type='text';ctl.value=Array.isArray(f.value)?f.value.join(', '):f.value;ctl.onchange=e=>save(e.target.value)}
+   row.append(ctl);card.append(row)}
+  root.append(card)}}
+
+/* ---- boot ---- */
+car();tab((location.hash||'#dashboard').slice(1).replace(/[^a-z]/g,'')||'dashboard');stat();hlth();
+let slowTick=0;   // a window that is open but not focused polls every 30 s instead of every 6 s
+setInterval(()=>{if(!document.hidden&&(document.hasFocus()||++slowTick%5===0)){stat();hlth()}},6000);
+setInterval(()=>{if($('pa').checked&&!document.hidden&&$('p-dashboard').classList.contains('on'))prev()},10000);
+</script></body></html>

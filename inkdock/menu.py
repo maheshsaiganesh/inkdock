@@ -1,0 +1,197 @@
+"""The on-device menu (opened by swiping) as pre-rendered screens plus a button layout the Kindle hit-tests.
+
+The Kindle cannot draw text, so every state the menu can be in is rendered here and shipped to /inkdock/menu:
+  menu/<landscape|portrait>[-f].b<0..16>.a<0|1>.png brightness step (LEVELS[step], 0..24) x airplane mode off/on;
+                                                     -f = the same screen turned 180 degrees (Flip 180 is on)
+  menu.layout                                        '<orient> <button> x0 y0 x1 y1' in per-mille of the viewer's screen
+                                                     (the viewer's screen, so it is the same flipped or not)
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+from pathlib import Path
+
+from PIL import Image
+
+from . import canvas
+from .canvas import BLACK, DARK, MID, WHITE, finish, font, new_canvas
+
+# Frontlight levels the menu steps through (the panel has 0..24). Single steps while the light is dim, where each level is a big
+# change to the eye; steps of 2 above 8. kindle/inkdock/inkdock.sh has the same list (FL_LEVELS): keep them in sync.
+LEVELS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24)
+STEPS = len(LEVELS)
+M = 56                # outer margin, px
+
+
+def _grid(landscape: bool) -> dict[str, tuple[int, int, int, int]]:
+    """Button rectangles in px of the viewer's canvas (1448x1072 landscape, 1072x1448 portrait)."""
+    W, H = (1448, 1072) if landscape else (1072, 1448)
+    g = 26
+    if landscape:
+        top, rh = 170, 190
+        r1 = top
+        r2 = r1 + rh + g
+        r3 = r2 + rh + g
+        w4 = (W - 2 * M - 3 * g) // 4
+        c4 = [(M + i * (w4 + g), M + i * (w4 + g) + w4) for i in range(4)]
+        return {
+            "bright_minus": (M, r1, M + 230, r1 + rh), "bright_plus": (W - M - 230, r1, W - M, r1 + rh),
+            "bright_bar": (M + 230 + g, r1, W - M - 230 - g, r1 + rh),
+            "airplane": (c4[0][0], r2, c4[0][1], r2 + rh), "refresh": (c4[1][0], r2, c4[1][1], r2 + rh),
+            "rotate": (c4[2][0], r2, c4[2][1], r2 + rh), "reconnect": (c4[3][0], r2, c4[3][1], r2 + rh),
+            "files": (c4[0][0], r3, c4[0][1], r3 + rh), "exit": (c4[1][0], r3, c4[1][1], r3 + rh),
+            "flip": (c4[2][0], r3, c4[2][1], r3 + rh), "close": (c4[3][0], r3, c4[3][1], r3 + rh),
+        }
+    rh = 190
+    r1 = 190
+    r2 = r1 + rh + g
+    r3 = r2 + rh + g
+    r4 = r3 + rh + g
+    r5 = r4 + rh + g
+    w2 = (W - 2 * M - g) // 2
+    return {
+        "bright_minus": (M, r1, M + 220, r1 + rh), "bright_plus": (W - M - 220, r1, W - M, r1 + rh),
+        "bright_bar": (M + 220 + g, r1, W - M - 220 - g, r1 + rh),
+        "airplane": (M, r2, M + w2, r2 + rh), "reconnect": (M + w2 + g, r2, W - M, r2 + rh),
+        "refresh": (M, r3, M + w2, r3 + rh), "rotate": (M + w2 + g, r3, W - M, r3 + rh),
+        "files": (M, r4, M + w2, r4 + rh), "exit": (M + w2 + g, r4, W - M, r4 + rh),
+        "flip": (M, r5, M + w2, r5 + rh), "close": (M + w2 + g, r5, W - M, r5 + rh),
+    }
+
+
+def layout_lines() -> list[str]:
+    out = []
+    for name, landscape in (("landscape", True), ("portrait", False)):
+        W, H = (1448, 1072) if landscape else (1072, 1448)
+        for btn, (x0, y0, x1, y1) in _grid(landscape).items():
+            if btn == "bright_bar":
+                continue  # display only
+            out.append(f"{name} {btn} {x0 * 1000 // W} {y0 * 1000 // H} {x1 * 1000 // W} {y1 * 1000 // H}")
+    return out
+
+
+def _button(d, box, label, sub="", *, filled=False, size=44):
+    x0, y0, x1, y1 = box
+    d.rounded_rectangle(box, radius=26, outline=BLACK, width=4, fill=BLACK if filled else WHITE)
+    fg = WHITE if filled else BLACK
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    d.text((cx, cy - (18 if sub else 0)), label, font=font(size, "medium"), fill=fg, anchor="mm")
+    if sub:
+        d.text((cx, cy + 34), sub, font=font(26, "regular"), fill=WHITE if filled else DARK, anchor="mm")
+
+
+def render(landscape: bool, step: int, airplane: bool, flip: bool = False) -> bytes:
+    W, H = (1448, 1072) if landscape else (1072, 1448)
+    img, d = new_canvas(W, H)
+    g = _grid(landscape)
+    d.text((M, 60), "Menu", font=font(64, "medium"), fill=BLACK)
+    d.text((W - M, 84), "swipe or tap Close to return", font=font(28, "regular"), fill=DARK, anchor="rm")
+
+    # brightness: [-]  ####......  [+]
+    for key, sign in (("bright_minus", -1), ("bright_plus", 1)):
+        x0, y0, x1, y1 = g[key]
+        d.rounded_rectangle(g[key], radius=26, outline=BLACK, width=4, fill=WHITE)
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        d.line([cx - 42, cy, cx + 42, cy], fill=BLACK, width=10)
+        if sign > 0:
+            d.line([cx, cy - 42, cx, cy + 42], fill=BLACK, width=10)
+    bx0, by0, bx1, by1 = g["bright_bar"]
+    d.text(((bx0 + bx1) // 2, by0 + 34), f"Brightness  {LEVELS[step]} / 24", font=font(36, "medium"), fill=BLACK, anchor="mm")
+    segs = STEPS - 1   # one segment per step: step n fills n of them (0 = empty)
+    seg_w = (bx1 - bx0 - 16) / segs
+    for i in range(segs):
+        sx0 = bx0 + 8 + i * seg_w
+        d.rectangle([int(sx0) + 2, by0 + 80, int(sx0 + seg_w) - 3, by1 - 24], outline=BLACK, width=3,
+                    fill=BLACK if i < step else WHITE)
+
+    _button(d, g["airplane"], "Airplane mode", "ON  -  Wi-Fi off" if airplane else "OFF", filled=airplane, size=38)
+    _button(d, g["refresh"], "Refresh", "reload + clear screen", size=42)
+    _button(d, g["rotate"], "Rotate", "landscape / portrait", size=42)
+    _button(d, g["reconnect"], "Reconnect PC", "retry the link now", size=40)
+    _button(d, g["files"], "USB drive", "access files", size=42)
+    _button(d, g["exit"], "Exit", "back to Home", size=42)
+    _button(d, g["flip"], "Flip 180°", size=42)
+    _button(d, g["close"], "Close menu", "", filled=True, size=42)
+
+    foot = "hold two fingers for 3 s: PC screen mirror  ·  hold one finger for 7 s to exit"
+    d.text((W // 2, H - 44), foot, font=font(24, "regular"), fill=MID, anchor="mm")
+    return finish(img, flip)
+
+
+def render_waiting(landscape: bool, flip: bool = False) -> bytes:
+    """Shown instead of an old pushed frame (offline profile) until the computer syncs fresh data."""
+    W, H = (1448, 1072) if landscape else (1072, 1448)
+    img, d = new_canvas(W, H)
+    d.text((W // 2, H // 2 - 70), "Waiting to sync", font=font(84, "medium"), fill=BLACK, anchor="mm")
+    d.text((W // 2, H // 2 + 20), "No current data yet", font=font(40, "regular"), fill=DARK, anchor="mm")
+    d.text((W // 2, H // 2 + 80), "Keep the cable connected to your computer.", font=font(32, "regular"), fill=MID, anchor="mm")
+    d.text((W // 2, H // 2 + 125), "This screen updates by itself.", font=font(32, "regular"), fill=MID, anchor="mm")
+    return finish(img, flip)
+
+
+def render_lost(landscape: bool, flip: bool = False) -> bytes:
+    """Shown on the cable profile when the computer has not answered for a couple of minutes, instead of an old picture passing as current."""
+    W, H = (1448, 1072) if landscape else (1072, 1448)
+    img, d = new_canvas(W, H)
+    d.text((W // 2, H // 2 - 70), "No signal", font=font(96, "medium"), fill=BLACK, anchor="mm")
+    d.text((W // 2, H // 2 + 25), "The computer is not answering", font=font(40, "regular"), fill=DARK, anchor="mm")
+    d.text((W // 2, H // 2 + 85), "Check the cable and that the computer is on.", font=font(32, "regular"), fill=MID, anchor="mm")
+    d.text((W // 2, H // 2 + 130), "This screen updates by itself.", font=font(32, "regular"), fill=MID, anchor="mm")
+    return finish(img, flip)
+
+
+HOPS = {   # shown while one dashboard hands over to another (the screen mirror's hop): the stock UI stays frozen behind it
+    "pc": ("Opening the PC screen", "Connecting to the PC over Tailscale", "This takes 5 to 30 seconds."),
+    "back": ("Back to the dashboard", "Reconnecting to the Mac", "One moment."),
+}
+
+
+def render_hop(kind: str, landscape: bool, flip: bool = False) -> bytes:
+    title, sub, note = HOPS[kind]
+    W, H = (1448, 1072) if landscape else (1072, 1448)
+    img, d = new_canvas(W, H)
+    d.text((W // 2, H // 2 - 70), title, font=font(80, "medium"), fill=BLACK, anchor="mm")
+    d.text((W // 2, H // 2 + 20), sub, font=font(40, "regular"), fill=DARK, anchor="mm")
+    d.text((W // 2, H // 2 + 80), note, font=font(32, "regular"), fill=MID, anchor="mm")
+    return finish(img, flip)
+
+
+def write_assets(out: Path) -> list[Path]:
+    """menu/*.png + menu.layout under `out` (the Kindle's /inkdock)."""
+    menu = out / "menu"
+    menu.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, landscape in (("landscape", True), ("portrait", False)):
+        for flip in (False, True):
+            for step in range(STEPS):
+                for air in (0, 1):
+                    p = menu / f"{name}{'-f' if flip else ''}.b{step}.a{air}.png"
+                    p.write_bytes(render(landscape, step, bool(air), flip))
+                    written.append(p)
+            p = menu / f"waiting.{name}{'-f' if flip else ''}.png"
+            p.write_bytes(render_waiting(landscape, flip))
+            written.append(p)
+            p = menu / f"lost.{name}{'-f' if flip else ''}.png"
+            p.write_bytes(render_lost(landscape, flip))
+            written.append(p)
+            for kind in HOPS:
+                p = menu / f"hop-{kind}.{name}{'-f' if flip else ''}.png"
+                p.write_bytes(render_hop(kind, landscape, flip))
+                written.append(p)
+    # Deep clean (menu > Refresh, and once a night): a full black screen, then a full white one, then the picture. One file each.
+    for name, level in (("black", 0), ("white", 255)):
+        buf = io.BytesIO()
+        Image.new("L", (canvas.PANEL[0], canvas.PANEL[1]), level).save(buf, format="PNG", compress_level=9)
+        p = menu / f"{name}.png"
+        p.write_bytes(buf.getvalue())
+        written.append(p)
+    # One small file that changes whenever any menu picture does: the Kindle compares it instead of re-copying ~4 MB into RAM at every start.
+    digest = hashlib.sha256()
+    for p in sorted(written, key=lambda q: q.name):
+        digest.update(p.name.encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
+    (out / "menu.sum").write_text(digest.hexdigest() + "\n", encoding="ascii", newline="\n")
+    lay = out / "menu.layout"
+    lay.write_text("# inkdock menu buttons: <orientation> <button> x0 y0 x1 y1  (per-mille of the viewer's screen)\n"
+                   + "\n".join(layout_lines()) + "\n", encoding="utf-8", newline="\n")
+    return written + [lay]

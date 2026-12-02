@@ -1,0 +1,41 @@
+name: Kindle model report
+description: Tell us how the dashboard runs on your Kindle model (works, partly works, does not work)
+labels: [kindle-model]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The name from `python -m inkdock models`, or the full model name if it is not listed
+      placeholder: pw5
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware (Settings → Device info)
+      placeholder: 5.16.21
+    validations:
+      required: true
+  - type: input
+    id: jailbreak
+    attributes:
+      label: Jailbreak method
+      placeholder: WinterBreak + hotfix
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works
+      options:
+        - label: The picture appears, correctly sized
+        - label: Tap left / right changes the view
+        - label: Swipe down opens the menu, and its buttons hit the right spot
+        - label: Hold 3 s rotates; hold 7 s exits
+        - label: Brightness buttons change the frontlight
+        - label: Unplugging returns the Kindle to normal
+  - type: textarea
+    id: diag
+    attributes:
+      label: diag.log
+      description: Run `inkdock/tools/dashboard-test.sh` and paste `inkdock/diag.log` (look it over first)
+      render: text

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>local.inkdock.eventkit</string>
+  <key>CFBundleName</key><string>inkdock calendar helper</string>
+  <key>NSCalendarsUsageDescription</key><string>Shows your calendar on your Kindle dashboard (read-only).</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Shows your calendar on your Kindle dashboard (read-only).</string>
+  <key>NSRemindersUsageDescription</key><string>Shows your reminders on your Kindle dashboard (read-only).</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>Shows your reminders on your Kindle dashboard (read-only).</string>
+</dict>
+</plist>

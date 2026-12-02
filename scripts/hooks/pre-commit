@@ -1,0 +1,4 @@
+#!/bin/sh
+# Optional: copy to .git/hooks/pre-commit to run the privacy guard before every commit.
+PY=".venv/Scripts/python.exe"; [ -x "$PY" ] || PY=".venv/bin/python"; [ -x "$PY" ] || PY="python3"; command -v "$PY" >/dev/null 2>&1 || PY="python"
+exec "$PY" scripts/privacy_check.py --staged

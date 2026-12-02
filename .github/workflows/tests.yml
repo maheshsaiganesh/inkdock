@@ -1,0 +1,48 @@
+name: tests
+
+# Runs tests/run_all.sh on the two host platforms: Windows (the PC) and macOS (the Mac). No Kindle, no network, no secrets are involved.
+# Skips documentation-only changes and cancels a run that a newer push has made pointless.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            requirements: requirements-pc.txt
+            python: "3.12"
+          - os: macos-latest
+            requirements: requirements.txt
+            python: "3.13"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: ${{ matrix.requirements }}
+      - name: Install the dependencies this platform's host uses
+        run: python -m pip install -r ${{ matrix.requirements }}
+      - name: Host tests, Kindle script tests (stubbed), privacy guard
+        shell: bash
+        env:
+          PYTHON: python
+        run: bash tests/run_all.sh

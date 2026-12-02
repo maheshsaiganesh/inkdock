@@ -1,0 +1,161 @@
+# Copy to config.toml and edit (or run `python -m inkdock setup`, which does it for you). config.toml and secrets/ are git-ignored.
+
+[location]
+name = "Home"
+latitude = 0.0              # <- your coordinates (weather); 0,0 leaves weather off
+longitude = 0.0
+timezone = "UTC"               # e.g. "Europe/Paris", "America/Chicago"
+
+[units]
+temperature = "fahrenheit"  # fahrenheit | celsius
+wind = "mph"                # mph | kmh | ms
+time_format = "12h"         # 12h | 24h
+
+[weather]
+provider = "open-meteo"     # free, no key, no account. (Apple WeatherKit needs the PAID developer program.)
+
+[calendar]
+# Where events + reminders come from:
+#   eventkit  Apple Calendar + Reminders on THIS Mac (default on macOS)
+#   snapshot  JSON written by `python -m inkdock export-calendar` on the Mac, read here (e.g. on the PC)
+#   ics       an iCloud public-calendar link or .ics file (events only, no reminders)
+# source = "snapshot"
+# snapshot = "C:/Users/you/OneDrive/inkdock/calendar.json"
+# ics = "webcal://p12-caldav.icloud.com/published/2/XXXX"
+week_start = "monday"       # monday | sunday | today (week mode)
+# include = ["Home", "Work"]            # calendar names; empty = all
+# exclude = ["Birthdays"]
+# reminder_lists = ["Reminders"]        # empty = all lists
+# exclude_reminder_lists = ["Groceries"]
+
+[pc]
+# Sensors (temps, CPU/GPU load) come from MSI Afterburner's shared memory: just keep Afterburner running and tick
+# CPU temperature, CPU usage, GPU usage, GPU temperature (and optionally GPU hot spot) under Settings > Monitoring.
+# sensors = "auto"          # auto (Afterburner, else LibreHardwareMonitor) | afterburner | lhm
+# gpu = 1                   # Afterburner's GPU number: 1 = the discrete card, 2 = an integrated GPU
+# LibreHardwareMonitor fallback: Options > Remote Web Server > Run (keep it on localhost)
+lhm_url = "http://127.0.0.1:8085/data.json"
+# FPS + frame pacing need Intel PresentMon (run this server from an elevated shell or add your
+# user to the "Performance Log Users" group). https://github.com/GameTechDev/PresentMon
+# presentmon = "C:/Tools/PresentMon/PresentMon-2.3.0-x64.exe"
+# (some GPU driver packages ship their own copy; it works without admin)
+# fps_ignore = ["myoverlay.exe"]   # extra apps that must never count as "the game" (browsers, editors etc. are built in)
+# fps_only = ["cyberpunk2077.exe"] # if set, ONLY these executables are reported
+# fps_idle_seconds = 180        # no game rendering for this long: Performance swaps FPS + Frame Pacing for outside temp / free disk and the next event
+sample_seconds = 2
+net_unit = "mbps"           # mbps (megabits/s) | mbs (megabytes/s)
+# enabled = true            # default: true on Windows, false elsewhere
+
+[display]
+kindle = "pw3"              # your Kindle model; `python -m inkdock models` lists them (pw3, pw4, pw5, oasis3, scribe, ...)
+# panel = "1236x1648"       # or the exact panel size in portrait pixels, if your model is not listed
+landscape_rotation = 90     # 90 or 270: which way up you stand the Kindle in landscape
+
+[refresh]                   # seconds between repaints per mode (the Kindle clamps to its MIN_REFRESH)
+# performance = 5
+
+[smart]
+enabled = true
+gpu_threshold = 35           # GPU load fallback when PresentMon has no active frame stream
+gpu_start_seconds = 30       # sustained GPU load required before switching to performance
+game_stop_seconds = 60       # quiet time before leaving performance
+show_now_playing = true
+idle_modes = ["calendar", "weather", "bus"]   # "bus" needs [bus] and "assignments" needs [assignments] below; each is skipped without its setup
+idle_rotation_seconds = 900
+auto_pause_seconds = 900     # manual Kindle taps pause auto selection for 15 minutes
+# auto_poll_seconds = 30     # how often the Kindle checks back on Auto and on a tapped Weather view (at least 5); a new song or game shows within one poll
+
+[screen]                     # Screen mirror: the PC's main display on the Kindle (hold two fingers on the Kindle for 3 s to open/close it)
+# enabled = true             # default: true on Windows, false on a Mac. false: the view shows a notice and the display is never captured
+# invert = "auto"            # "auto" turns a dark theme into dark-on-white (judged on the whole display); true / false to force
+# zoom = 2                   # a tap in the middle zooms this many times around the finger (another tap zooms out); 1.25..4
+# min_interval = 2           # seconds: the Kindle is told about a change at most this often (e-ink + battery)
+# noise = 6                  # changed thumbnail pixels ignored (a blinking text cursor); 0 = every change
+# poll = 1                   # seconds a capture is reused while the Kindle waits for a change
+# sharpen = true
+# contrast = true           # levels (darkest -> black, the page background -> paper white) + mid-tone curve
+# color = 1                  # colour as extra ink, per hue, so equally light colours become different greys; 0 = lightness only, up to 2
+# dither = true              # ordered dither to the 16 greys: photos/gradients keep their tones instead of banding
+
+[prerender]
+enabled = true               # keep the views you may tap to next rendered in the background (from cached data: no extra API calls)
+# modes = ["weather", "bus", "assignments", "agenda", "week", "day"]
+
+[bus]
+# Live buses (optional; the view is skipped until api + stops are set). Works with a public, keyless JSON API shaped like:
+#   <api>/routes/<CODE>            a route's stops and shape
+#   <api>/routes/<CODE>/vehicles   its live buses with per-stop predictions
+# Many university / city transit systems publish one; inkdock/bus.py is the adapter to edit for a different shape.
+# It is cached and polled gently, only while the Kindle shows the view.
+# api = "https://transit.example.com/v2/bus"
+# stops = ["123", "456"]     # YOUR two stops: they get the A/B panels; every stop on the drawn routes can be tapped on the map
+# routes = ["R1", "R2"]      # route codes to draw and watch
+poll_seconds = 25
+quiet_start = "00:00"        # overnight the API is asked only once per quiet_poll_seconds; the view says updates are paused
+quiet_end = "05:00"
+quiet_poll_seconds = 3600
+# map_bounds = [south, west, north, east]   # fixed map window in degrees; without it the map is zoomed around your stops
+# map_radius_m = 1400                       # used only without map_bounds
+backdrop_strength = 0.9     # 0..1: how dark the street map is drawn (1 = as OpenStreetMap draws it)
+backdrop = true              # faint OpenStreetMap street map behind the routes (tiles are downloaded once into .cache/tiles)
+
+[assignments]
+# Canvas LMS due dates from YOUR private calendar feed: Canvas > Calendar > "Calendar Feed" (bottom right) shows a .ics URL.
+# No API token and no installed app are needed. Put that URL on one line in secrets/canvas_feed (git-ignored); anyone who has it can read
+# your calendar, so keep it out of this file. The feed has due dates only (no submitted flag, no grades).
+# feed_file = "secrets/canvas_feed"
+# feed = ""                    # the URL itself, if you really prefer it here (config.toml is git-ignored too)
+poll_seconds = 300             # how often the feed is fetched while the Kindle shows the view
+quiet_start = "03:00"          # overnight the feed is fetched once per quiet_poll_seconds and the Kindle repaints every
+quiet_end = "06:30"            # quiet_refresh_seconds; the view says so in its footer
+quiet_poll_seconds = 3600
+quiet_refresh_seconds = 1800
+days_ahead = 30                # how far ahead to list
+lookback_hours = 6             # an item stays (greyed) this long after it was due
+# include_events = false       # true also lists Canvas calendar events (class meetings etc.), not just assignments
+# exclude_courses = ["PE 1100"]   # case-insensitive pieces of a course name to hide
+
+[nowplaying]
+enabled = true
+prefer = ["spotify", "chrome", "msedge"]
+show_art = true
+
+[server]
+bind = "127.0.0.1"          # a LAN/USB-link address ONLY together with TLS (below)
+port = 8443
+token_file = "secrets/token"
+# tls_cert = "secrets/server.pem"
+# tls_key = "secrets/server.key"
+
+# The USB-cable link. Live mode is the default: auto_eject = true means the live server (`serve --wired`) hands the Kindle over when it
+# shows up as a drive, and the static `watch-kindle` stands down. Set it to false only to use the static watcher instead (the Kindle then
+# shows pushed pictures while the cable is in). Never run both.
+[wired]
+auto_eject = true
+# eject_fallback = false     # Windows: when the normal eject is refused, lock + dismount the volume instead (never if something has files open). Unverified on the Kindle.
+# ip = "192.168.15.200"
+# port = 8443
+
+# Wireless: the Kindle reaches this computer through your Tailscale network (docs/WIRELESS.md). Off unless enabled.
+# The server then also listens on this machine's Tailscale address (and only there), with the same token and certificate as the cable.
+# [tailnet]
+# enabled = true
+# hosts = ["100.x.y.z", "100.a.b.c"]        # the computers the Kindle may ask, in order (default: read from `tailscale status` when bundling)
+# authkey_file = "secrets/tailscale-authkey"   # single-use, tagged auth key for the Kindle's first sign-in (git-ignored)
+# kindle_name = "inkdock"
+
+# PC-primary combined Performance screen. Enable this on BOTH the PC and Mac with the same, separate peer token.
+# Only the PC sets `host`; it lazily asks the Mac for a tiny cached CPU/memory/temperature/battery summary while Performance is visible.
+# The Kindle never sees this token and continues to fetch one normal frame from the PC.
+# [peer]
+# enabled = true
+# host = "100.x.y.z"                 # optional PC override: needed only if your tailnet has more than one Mac; leave blank on the Mac
+# token_file = "secrets/peer-token"  # create once, securely copy to the other host; NOT the Kindle bearer token
+# cert = "secrets/wired/server.pem"  # peer verifies the existing pinned server certificate
+# poll_seconds = 30
+# battery_poll_seconds = 60
+# stale_seconds = 90
+
+# The cloud-synced folder shared between computers. Unset: the folder holding [calendar] snapshot is used.
+# [sync]
+# dir = "~/path/to/synced/folder"

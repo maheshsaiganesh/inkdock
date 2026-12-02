@@ -1,0 +1,12 @@
+# Windows PC dashboard host (python -m inkdock serve pc)
+cryptography==50.0.2
+pillow==13.0.0
+psutil==7.2.2
+icalendar==7.3.0
+recurring-ical-events==3.8.2
+tzdata==2026.2
+winrt-runtime==3.2.1
+winrt-Windows.Media.Control==3.2.1
+winrt-Windows.Storage.Streams==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Foundation.Collections==3.2.1

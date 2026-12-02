@@ -1,0 +1,380 @@
+"""Simulated demo clips of the dashboard in use: docs/media/<clip>.mp4 (for websites) and .gif (for the README).
+
+    python scripts/make_demos.py                    # every clip (needs ffmpeg on PATH)
+    python scripts/make_demos.py tour claude        # just these
+    python scripts/make_demos.py --cover art.jpg --track ... --bus-config my-bus.json --bus-stops A B --bus-bounds S W N E
+        (the same options as make_screenshots.py: album art, and a live bus map instead of the synthetic one)
+
+Every picture on the simulated Kindle is rendered by the real view code from made-up data (see make_screenshots.py), and every
+tap goes through the same handler a real tap reaches (calendar toggle, bus stops, Claude's buttons, the menu layout). The finger,
+the e-ink flashes and the frontlight glow are drawn on top to show what happens on the device; timing is close to real, but a
+real e-ink panel is slower than these clips show.
+"""
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw, ImageOps
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import make_screenshots as ms   # noqa: E402
+from inkdock import menu, mock, modes_bus, modes_claude, screen   # noqa: E402
+from inkdock.canvas import font   # noqa: E402
+from inkdock.hub import Hub   # noqa: E402
+from inkdock.modes import Ctx   # noqa: E402
+
+FPS = 20
+SIDE = 1080                  # clip width; the height fits the device: 840 px for landscape clips, 1160 px when it turns
+CAPTION_H = 120
+SCALE = 0.44                 # the drawn Kindle (2191 px wide in landscape) at this scale fills the clip
+BG = (255, 255, 255)
+OUT = ROOT / "docs" / "media"
+WORK = ROOT / ".cache" / "demos"
+
+
+# ---- the e-ink screen and the device around it ---------------------------------------------------------------------------------
+def frame_of(png: bytes, landscape: bool) -> Image.Image:
+    return ms.upright(png, landscape)
+
+
+def invert(im: Image.Image) -> Image.Image:
+    return ImageOps.invert(im.convert("L"))
+
+
+def solid(like: Image.Image, v: int) -> Image.Image:
+    return Image.new("L", like.size, v)
+
+
+class Clip:
+    """Frames of one clip. The screen content is an upright e-ink frame (L); `device_rot` turns the whole Kindle (for Rotate)."""
+
+    def __init__(self, name: str, height: int = 840):
+        self.name, self.frames, self.height = name, [], height
+        self.screen: Image.Image | None = None
+        self.landscape = True     # how the device is held
+        self.caption = ""
+        self.glow = 0.0           # frontlight, 0..1
+        self._cache: dict = {}
+
+    # geometry: the device (scaled) is centred above the caption band
+    def _device(self, scr: Image.Image, rot: float = 0.0) -> tuple[Image.Image, tuple[int, int], tuple[float, float, float, float]]:
+        key = (id(scr), self.landscape, rot)
+        if key not in self._cache or self._cache[key][2] is not scr:   # (an id can be reused once a picture is gone)
+            shown = scr
+            if self.landscape and scr.height > scr.width:      # a portrait picture on a device still held sideways
+                shown = scr.rotate(-90, expand=True)
+            full = ms.kindle(shown)
+            img = full.resize((round(full.width * SCALE), round(full.height * SCALE)), Image.LANCZOS)
+            _, _, (x, y, w, h) = ms.device(shown.width > shown.height, *sorted(shown.size))
+            box = (x * SCALE, y * SCALE, w * SCALE, h * SCALE)
+            if rot:
+                img = img.rotate(rot, expand=True, resample=Image.BICUBIC)
+            if len(self._cache) > 40:
+                self._cache.clear()
+            self._cache[key] = (img, box, scr)
+        img, box, _ = self._cache[key]
+        off = ((SIDE - img.width) // 2, (self.height - CAPTION_H - img.height) // 2 + 12)
+        return img, off, box
+
+    def point(self, vx: float, vy: float) -> tuple[float, float]:
+        """Per-mille of the screen as the viewer holds it -> clip pixels."""
+        _, off, (x, y, w, h) = self._device(self.screen)
+        return off[0] + x + vx / 1000 * w, off[1] + y + vy / 1000 * h
+
+    def emit(self, scr: Image.Image | None = None, fingers=(), ring: float | None = None, ripples=(), trail=None,
+             rot: float = 0.0, n: int = 1) -> None:
+        scr = scr or self.screen
+        img, off, (x, y, w, h) = self._device(scr, rot)
+        out = Image.new("RGBA", (SIDE, self.height), BG + (255,))
+        out.alpha_composite(img, off)
+        ov = Image.new("RGBA", (SIDE, self.height), (0, 0, 0, 0))
+        d = ImageDraw.Draw(ov)
+        if self.glow and not rot:   # the frontlight: the paper gets brighter and a touch warmer
+            d.rectangle((off[0] + x, off[1] + y, off[0] + x + w, off[1] + y + h), fill=(255, 250, 235, int(70 * self.glow)))
+        if trail:
+            (x0, y0), (x1, y1) = trail
+            for i in range(12):
+                t = i / 12
+                d.line((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, x0 + (x1 - x0) * (t + 1 / 12), y0 + (y1 - y0) * (t + 1 / 12)),
+                       fill=(90, 140, 255, int(30 + 120 * t)), width=12)
+        for (fx, fy), r, a in ripples:
+            d.ellipse((fx - r, fy - r, fx + r, fy + r), outline=(90, 140, 255, a), width=4)
+        for fx, fy in fingers:
+            d.ellipse((fx - 30, fy - 26, fx + 34, fy + 38), fill=(0, 0, 0, 40))                       # a soft shadow
+            d.ellipse((fx - 30, fy - 30, fx + 30, fy + 30), fill=(255, 255, 255, 150), outline=(60, 90, 160, 230), width=3)
+        if ring is not None and fingers:
+            fx, fy = fingers[0] if len(fingers) == 1 else ((fingers[0][0] + fingers[1][0]) / 2, (fingers[0][1] + fingers[1][1]) / 2)
+            r = 52 if len(fingers) == 1 else 110
+            d.arc((fx - r, fy - r, fx + r, fy + r), -90, -90 + 360 * ring, fill=(90, 140, 255, 235), width=8)
+        out.alpha_composite(ov)
+        cd = ImageDraw.Draw(out)
+        if self.caption:
+            cd.text((SIDE // 2, self.height - CAPTION_H // 2 - 8), self.caption, font=font(38, "medium"), fill=(30, 30, 32), anchor="mm")
+        rgb = out.convert("RGB")
+        self.frames.extend([rgb] * n)
+
+    # ---- building blocks ----
+    def hold(self, seconds: float, caption: str | None = None) -> None:
+        if caption is not None:
+            self.caption = caption
+        self.emit(n=max(1, round(seconds * FPS)))
+
+    def repaint(self, new: Image.Image, flash: bool, fingers=(), ripple_at=None) -> None:
+        """What the panel does: a full refresh flashes (black, then the new picture); a partial one swaps with a brief ghost."""
+        old = self.screen
+        steps = ([invert(old), solid(old, 0), solid(old, 0), invert(new), solid(old, 255)] if flash
+                 else [Image.blend(old.convert("L"), new.convert("L"), 0.45).point(lambda v: int(v * 0.85)),
+                       Image.blend(old.convert("L"), new.convert("L"), 0.85)])
+        for i, s in enumerate(steps):
+            rip = [(ripple_at, 30 + 7 * (i + 3), max(0, 200 - 30 * (i + 3)))] if ripple_at else []
+            self.emit(s, fingers=fingers if i < 2 else (), ripples=rip)
+        self.screen = new
+
+    def tap(self, vx: float, vy: float, new: Image.Image | None, flash: bool = False, caption: str | None = None,
+            after: float = 1.4) -> None:
+        if caption is not None:
+            self.caption = caption
+        p = self.point(vx, vy)
+        for i in range(4):
+            self.emit(fingers=[p], ripples=[(p, 30 + 6 * i, 200 - 10 * i)])
+        if new is not None:
+            self.repaint(new, flash, fingers=[p], ripple_at=p)
+        self.hold(after)
+
+    def swipe(self, a: tuple[float, float], b: tuple[float, float], new: Image.Image, caption: str | None = None) -> None:
+        if caption is not None:
+            self.caption = caption
+        pa, pb = self.point(*a), self.point(*b)
+        n = 10
+        for i in range(n + 1):
+            t = i / n
+            p = (pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t)
+            self.emit(fingers=[p], trail=(pa, p))
+        self.repaint(new, flash=True)
+        self.hold(1.2)
+
+    def press(self, points: list[tuple[float, float]], seconds: float, new: Image.Image | None, caption: str | None = None,
+              flash: bool = True) -> None:
+        """One finger (rotate, exit) or two fingers (screen mirror) held: a ring fills while the hold counts."""
+        if caption is not None:
+            self.caption = caption
+        ps = [self.point(*q) for q in points]
+        n = round(seconds * FPS)
+        for i in range(n):
+            self.emit(fingers=ps, ring=(i + 1) / n)
+        if new is not None:
+            self.repaint(new, flash, fingers=ps)
+
+    def turn_device(self, caption: str | None = None) -> None:
+        """Turn the Kindle from landscape (chin on the left) to portrait, keeping the picture just painted."""
+        if caption is not None:
+            self.caption = caption
+        n = 14
+        for i in range(1, n + 1):
+            t = i / n
+            ease = t * t * (3 - 2 * t)
+            self.emit(rot=90 * ease)
+        self.landscape = False
+        self._cache.clear()
+        self.emit()
+
+    def write(self, gif_width: int = 720) -> None:
+        WORK.mkdir(parents=True, exist_ok=True)
+        tmp = WORK / self.name
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir()
+        for i, f in enumerate(self.frames):
+            f.save(tmp / f"{i:04d}.png", compress_level=1)
+        OUT.mkdir(parents=True, exist_ok=True)
+        mp4, gif = OUT / f"{self.name}.mp4", OUT / f"{self.name}.gif"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", str(FPS), "-i", str(tmp / "%04d.png"),
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "slow", "-movflags", "+faststart",
+                        str(mp4)], check=True)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", str(FPS), "-i", str(tmp / "%04d.png"), "-vf",
+                        f"fps=12,scale={gif_width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];"
+                        "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle", "-loop", "0", str(gif)], check=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+        kb = lambda p: f"{p.stat().st_size // 1024} KB"   # noqa: E731
+        print(f"  {mp4.relative_to(ROOT)} ({kb(mp4)}), {gif.relative_to(ROOT)} ({kb(gif)}), {len(self.frames) / FPS:.1f} s")
+
+
+# ---- the clips ---------------------------------------------------------------------------------------------------------------
+RIGHT = (880, 560)   # a tap on the right half: the next view
+
+
+def shot(hub: Hub, mode: str, landscape: bool = True) -> Image.Image:
+    png, _ = hub.frame(mode, landscape, False)
+    return frame_of(png, landscape)
+
+
+def menu_shot(step: int, air: bool = False) -> Image.Image:
+    return ms.upright(menu.render(True, step, air, False), True)
+
+
+def menu_center(name: str) -> tuple[float, float]:
+    for line in menu.layout_lines():
+        o, n, x0, y0, x1, y1 = line.split()
+        if o == "landscape" and n == name:
+            return (int(x0) + int(x1)) / 2, (int(y0) + int(y1)) / 2
+    raise KeyError(name)
+
+
+def clip_tour(hub: Hub) -> Clip:
+    c = Clip("tour")
+    c.screen = shot(hub, "performance")
+    c.hold(1.6, "Live PC stats: FPS, frame pacing, temperatures")
+    c.tap(*RIGHT, shot(hub, "weather"), caption="Tap the right side for the next view", after=1.8)
+    hub.set_cal_view("week")
+    c.tap(*RIGHT, shot(hub, "calendar"), caption="Your week, with the forecast", after=1.8)
+    c.tap(*RIGHT, shot(hub, "bus"), caption="Live buses and arrivals", after=1.8)
+    c.tap(*RIGHT, shot(hub, "claude"), caption="What Claude Code is doing", after=1.8)
+    return c
+
+
+def clip_control_center(hub: Hub) -> Clip:
+    c = Clip("control-center")
+    c.screen = shot(hub, "weather")
+    c.hold(1.0, "Swipe down from the top for the Control Center")
+    step = 10
+    c.swipe((500, 15), (500, 330), menu_shot(step))
+    for _ in range(3):
+        step += 1
+        c.glow = min(1.0, c.glow + 0.33)
+        c.tap(*menu_center("bright_plus"), menu_shot(step), caption="Brightness, in 17 steps", after=0.5)
+    c.hold(0.6)
+    c.tap(*menu_center("airplane"), menu_shot(step, True), caption="Airplane mode, rotate, flip, USB drive, exit", after=1.2)
+    c.tap(*menu_center("close"), shot(hub, "weather"), flash=True, caption="Back to the dashboard", after=1.5)
+    return c
+
+
+def clip_calendar(hub: Hub) -> Clip:
+    c = Clip("calendar")
+    hub.set_cal_view("week")
+    c.screen = shot(hub, "calendar")
+    c.hold(1.4, "One calendar tab, four views")
+    for view, (x, y), cap in (("day", (142, 52), "Day: an hourly timeline"), ("agenda", (617, 52), "Reminders, grouped by when they're due"),
+                              ("assignments", (857, 52), "Canvas assignments"), ("week", (380, 52), "And back to the week")):
+        hub.cal_tap(True, x, y)
+        c.tap(x, y, shot(hub, "calendar"), caption=cap, after=1.6)
+    return c
+
+
+def clip_claude(cfg: dict) -> Clip:
+    def view(**k):
+        with patch.object(mock, "claude", lambda *a, **kw: ms.REAL_CLAUDE(**k)):
+            return shot(Hub(cfg, use_mock=True, host="pc"), "claude")
+    c = Clip("claude")
+    c.screen = view()
+    c.hold(1.8, "Claude Code is working on your computer")
+    c.repaint(view(pending=True), flash=True)
+    c.hold(2.2, "It asks for permission: the Kindle shows the command")
+    allow = modes_claude.button_boxes(True)["allow"]
+    vx, vy = (allow[0] + allow[2]) / 2 / 1448 * 1000, (allow[1] + allow[3]) / 2 / 1072 * 1000
+    c.tap(vx, vy, view(answered="allow"), flash=True, caption="Tap Allow (or Deny) right on the Kindle", after=2.2)
+    return c
+
+
+def clip_rotate(hub: Hub) -> Clip:
+    c = Clip("rotate", height=1160)
+    c.screen = shot(hub, "weather")
+    c.hold(1.0, "Hold one finger for 3 seconds to rotate")
+    c.press([(500, 500)], 2.2, shot(hub, "weather", landscape=False))
+    c.hold(0.4)
+    c.turn_device("Every view has a portrait layout")
+    c.hold(1.4)
+    c.tap(880, 560, shot(hub, "day", landscape=False), caption="Taps follow the new orientation", after=1.6)
+    return c
+
+
+def clip_bus(hub: Hub) -> Clip:
+    c = Clip("bus")
+    c.screen = shot(hub, "bus")
+    c.hold(1.6, "Live buses on the map, next arrivals below")
+    data = hub._bus_snapshot()
+    ctx = Ctx(hub.cfg, hub._now(), True, bus=data)
+    target = None
+    for y in range(80, 560, 6):          # find a stop on the map the way a finger would: the first spot the view says is a stop
+        for x in range(40, 960, 6):
+            hit = modes_bus.hit_cluster(ctx, data, x, y)
+            if hit is not None and any(s.id in [str(v) for v in hub.cfg["bus"]["stops"]] for s in getattr(hit, "stops", [])):
+                target = (x, y)
+                break
+        if target:
+            break
+    if target is None:
+        for y in range(80, 560, 6):
+            for x in range(40, 960, 6):
+                if modes_bus.hit_cluster(ctx, data, x, y) is not None:
+                    target = (x, y)
+                    break
+            if target:
+                break
+    if target:
+        hub.bus_tap(True, *target)
+        c.tap(*target, shot(hub, "bus"), caption="Tap any stop to see what is coming", after=2.4)
+        hub.bus_tap(True, *target)
+        c.tap(*target, shot(hub, "bus"), caption="Tap it again to close", after=1.4)
+    return c
+
+
+def clip_mirror(hub: Hub) -> Clip:
+    c = Clip("mirror")
+    c.screen = shot(hub, "performance")
+    c.hold(1.0, "Hold two fingers for 3 seconds...")
+    with patch.object(screen.sys, "platform", "win32"):
+        mirror = shot(hub, "screen")
+    c.press([(380, 500), (620, 500)], 2.2, mirror, caption="Hold two fingers for 3 seconds...")
+    c.hold(2.4, "...to mirror your PC's screen in 16 greys")
+    c.press([(380, 500), (620, 500)], 2.2, shot(hub, "performance"), caption="The same hold takes you back")
+    c.hold(1.2)
+    return c
+
+
+CLIPS = {"tour": clip_tour, "control-center": clip_control_center, "calendar": clip_calendar, "claude": None,
+         "rotate": clip_rotate, "bus": clip_bus, "mirror": clip_mirror}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("clips", nargs="*", help=f"which clips (default: all): {', '.join(CLIPS)}")
+    ap.add_argument("--cover"); ap.add_argument("--track"); ap.add_argument("--artist"); ap.add_argument("--album")
+    ap.add_argument("--bus-config"); ap.add_argument("--bus-stops", nargs=2); ap.add_argument("--bus-bounds", nargs=4)
+    args = ap.parse_args()
+    if not shutil.which("ffmpeg"):
+        raise SystemExit("ffmpeg is needed (macOS: brew install ffmpeg; Windows: winget install ffmpeg)")
+    bad = [n for n in args.clips if n not in CLIPS]
+    if bad:
+        raise SystemExit(f"unknown clip(s): {bad}; choose from {list(CLIPS)}")
+    ms.TRACK.update({k: v for k, v in (("cover", args.cover), ("title", args.track), ("artist", args.artist),
+                                        ("album", args.album)) if v})
+    cfg = ms.gallery_config()
+    live = ms.live_bus(args) if args.bus_config else None
+    patches = ms.data_patches()
+    if live:
+        cfg = {**cfg, "bus": live[0]}
+        patches.append(patch.object(mock, "bus", lambda: live[1]))
+    for p in patches:
+        p.start()
+    try:
+        hub = Hub(cfg, use_mock=True, host="pc")
+        if live:
+            hub.cfg = cfg
+        for name in args.clips or list(CLIPS):
+            clip = clip_claude(cfg) if name == "claude" else CLIPS[name](hub)
+            clip.write()
+    finally:
+        for p in reversed(patches):
+            p.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
