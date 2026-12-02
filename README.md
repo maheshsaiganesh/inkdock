@@ -4,8 +4,8 @@
 
 **Turn a jailbroken Kindle into an always-on e-ink dashboard for your PC or Mac.**
 
-Mirror your PC's screen · tap live bus stops · approve Claude Code from the Kindle · all run from a desktop app.<br>
-Plus system stats and FPS, weather and now playing, and your calendar. Like iPhone StandBy, on paper.
+Mirror your PC's screen · a desktop app to run it all · live bus stops · FPS and system stats while you game.<br>
+Plus Claude Code with tap-to-approve, weather and now playing, and your calendar. Like iPhone StandBy, on paper.
 
 [![Tests](https://github.com/maheshsaiganesh/inkdock/actions/workflows/tests.yml/badge.svg)](https://github.com/maheshsaiganesh/inkdock/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -29,21 +29,19 @@ Unplug it and it is a normal Kindle again after 15 seconds.
 
 <table>
 <tr>
-<td width="50%"><a href="docs/media/mirror.gif"><img src="docs/images/demo-mirror.png" alt="Play: holding two fingers mirrors the PC's screen on the Kindle"></a></td>
-<td width="50%">
+<td width="55%"><img src="docs/media/mirror.gif" alt="Holding two fingers mirrors the PC's screen on the Kindle, and the same hold goes back"></td>
+<td>
 
 ### Screen mirror
 
 Hold two fingers on the Kindle for 3 seconds and it shows your **PC's screen** in 16 greys. Keep an eye on a long build,
 a render or a download from across the desk. Tap or pinch to zoom, drag to move, and the same hold takes you back.
 Dark themes are turned into dark-on-paper automatically.
-
-<sub>Click the picture to play the clip.</sub>
 </td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/images/control-panel-dashboard.png"><img src="docs/images/control-panel-dashboard.png" alt="The InkDock app: a live preview of the Kindle and the order of its views"></a></td>
-<td width="50%">
+<td width="55%"><img src="docs/images/control-panel-dashboard.png" alt="The InkDock app: a live preview of the Kindle and the order of its views"></td>
+<td>
 
 ### The InkDock app
 
@@ -54,88 +52,107 @@ A control panel for **Windows and macOS** (an app on the Mac, Start-menu shortcu
 - **every setting**, applied immediately ([Settings tab](docs/images/control-panel-settings.png))
 - **health checks with one-click repair**, a security self-check, and the Kindle's files and log
   ([System tab](docs/images/control-panel-system.png))
-
-It only listens on your own computer and needs a per-install login.
 </td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/media/bus.gif"><img src="docs/images/demo-bus.png" alt="Play: tapping a stop on the live Ohio State bus map shows its arrivals"></a></td>
-<td width="50%">
+<td width="55%"><img src="docs/media/bus.gif" alt="Tapping a stop on the live Ohio State bus map shows its arrivals"></td>
+<td>
 
 ### Live bus stops
 
 Your campus or city buses **live on a street map**: every route, every bus with its heading, and the next arrivals at your
-two stops. **Tap any stop on the map** to see what is coming there; tap again to close. Shown: the Ohio State campus
-buses, with the stops by the Ohio Union.
-
-<sub>Click the picture to play the clip.</sub>
+two stops. **Tap any stop on the map** to see what is coming there; tap again to close. Shown: the Ohio State campus,
+with the stops by the Ohio Union.
 </td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/media/claude.gif"><img src="docs/images/demo-claude.png" alt="Play: Claude Code asks permission and the request is allowed with a tap"></a></td>
-<td width="50%">
+<td width="55%"><img src="docs/media/performance.gif" alt="The Performance view updating while a game runs, then showing the busiest apps and the song that is playing"></td>
+<td>
 
-### Claude Code on your desk
+### Performance
 
-See what Claude Code is doing: the task, its plan step, your plan usage and your other sessions. When Claude asks permission
-to run something, **the command appears on the Kindle and you tap Allow or Deny** right there. Nothing is ever allowed on
-its own.
-
-<sub>Click the picture to play the clip.</sub>
+While you game: **FPS and frame pacing** (1 % / 0.1 % lows, jitter, stutters, via PresentMon), CPU and GPU load and
+temperatures, RAM and network, repainted every few seconds. When the game ends, the same panels show your busiest apps and
+what is playing. On a Mac: battery and charger, thermal state, memory pressure and top apps.
 </td>
 </tr>
 </table>
 
 ## Everything else
 
-- **Performance:** CPU/GPU load and temperatures, RAM, network, and while you game, **FPS and frame pacing** (1 % / 0.1 % lows,
-  stutters) via PresentMon. On a Mac: battery, charger, thermal state, memory pressure, top apps.
-- **Weather + now playing:** a big clock, the forecast (Open-Meteo, no account needed) and the song that is playing, with its album art.
-- **Calendar:** one tab with a tappable **Day / Week / Reminders / Assignments** toggle: Apple Calendar and Reminders, any `.ics`
-  feed, and Canvas LMS due dates.
-- **Auto mode:** a game shows Performance, music shows the track, Claude working shows Claude; otherwise your views take turns.
-- **The Control Center:** swipe down from the top for brightness, airplane mode, refresh, rotate, Flip 180°, USB drive and exit.
-- **Made for e-ink:** only the changed parts of the screen are repainted, with regular full flashes and a nightly deep clean against
-  ghosting, night dimming, and every view in landscape and portrait.
-- **Private by design:** HTTPS with a pinned certificate and token even on the cable; the Kindle opens no ports; nothing leaves your machines.
+Click one to open it; its clip plays when it opens.
 
 <details>
-<summary><b>▶ Clip: the Control Center</b></summary>
+<summary><b>Claude Code on your desk</b>: approve Claude's requests by tapping Allow or Deny on the Kindle</summary>
 <br>
-<img src="docs/media/control-center.gif" width="820" alt="Swiping down opens the Control Center; tapping + raises the brightness; airplane mode turns on; the menu closes">
+
+The task, its plan step, your plan usage and your other sessions. When Claude asks permission to run something, the command
+appears on the Kindle and you answer it there. Nothing is ever allowed on its own. Set up with `python -m inkdock claude-setup`.
+
+<img src="docs/media/claude.gif" width="820" alt="Claude Code asks permission to run a command; tapping Allow answers it">
 </details>
 
 <details>
-<summary><b>▶ Clip: the calendar toggle</b></summary>
+<summary><b>The calendar</b>: Day, Week, Reminders and Assignments in one tab</summary>
 <br>
+
+Apple Calendar and Reminders (Mac), any `.ics` feed, and Canvas LMS due dates, with a tappable toggle at the top.
+
 <img src="docs/media/calendar.gif" width="820" alt="Tapping Day, Reminders, Assignments and Week in the calendar toggle bar">
 </details>
 
 <details>
-<summary><b>▶ Clip: rotating to portrait</b></summary>
+<summary><b>Weather and now playing</b>: a big clock, the forecast, and the song that is playing</summary>
 <br>
+
+Weather from Open-Meteo (no account or key); the track and its album art from Spotify, your browser, Apple Music or any
+Windows media session. Auto mode switches here while music plays.
+
+<img src="docs/images/weather.png" width="820" alt="The weather view with the clock, temperature, forecast and the album art of the song that is playing">
+</details>
+
+<details>
+<summary><b>The Control Center</b>: swipe down from the top</summary>
+<br>
+
+Brightness in 17 steps, airplane mode, refresh, rotate, Flip 180°, USB drive (to copy files) and exit, all on the Kindle.
+
+<img src="docs/media/control-center.gif" width="820" alt="Swiping down opens the Control Center; tapping + raises the brightness; airplane mode turns on; the menu closes">
+</details>
+
+<details>
+<summary><b>Portrait and landscape</b>: hold one finger for 3 seconds to rotate</summary>
+<br>
+
+Every view has both layouts, and taps follow the orientation. Hold 7 seconds to give the Kindle its normal screen back.
+
 <img src="docs/media/rotate.gif" width="560" alt="Holding one finger rotates the dashboard; the Kindle turns to portrait">
 </details>
 
 <details>
 <summary><b>Screenshots of every view</b></summary>
+<br>
 
 | | |
 |:-:|:-:|
-| ![Performance (PC)](docs/images/performance-pc.png) | ![Weather and now playing](docs/images/weather.png) |
-| Performance (PC) | Weather + now playing |
+| ![Performance (PC)](docs/images/performance-pc.png) | ![Performance (Mac), portrait](docs/images/performance-mac.png) |
+| Performance (PC) | Performance (Mac), portrait |
 | ![Calendar week](docs/images/calendar-week.png) | ![Reminders](docs/images/reminders.png) |
 | Calendar: week | Reminders |
-| ![Assignments](docs/images/assignments.png) | ![Live buses](docs/images/bus.png) |
-| Canvas assignments | Live buses (Ohio State campus, around the Ohio Union) |
-| ![Claude Code asks](docs/images/claude-approval.png) | ![Screen mirror](docs/images/screen-mirror.png) |
-| Claude Code asks permission | Screen mirror |
-| ![Day, portrait](docs/images/calendar-day.png) | ![Mac stats, portrait](docs/images/performance-mac.png) |
-| Day view, portrait | Performance (Mac), portrait |
-| ![Control Center](docs/images/control-center.png) | ![Week, portrait](docs/images/week-portrait.png) |
-| The Control Center on the Kindle | Week view, portrait |
+| ![Assignments](docs/images/assignments.png) | ![Day, portrait](docs/images/calendar-day.png) |
+| Canvas assignments | Day view, portrait |
+| ![Live buses](docs/images/bus.png) | ![Claude Code asks](docs/images/claude-approval.png) |
+| Live buses (Ohio State campus) | Claude Code asks permission |
+| ![Screen mirror](docs/images/screen-mirror.png) | ![Control Center](docs/images/control-center.png) |
+| Screen mirror | The Control Center |
+| ![InkDock app: settings](docs/images/control-panel-settings.png) | ![InkDock app: system](docs/images/control-panel-system.png) |
+| The app: Settings | The app: System |
 
 </details>
+
+**Also:** Auto mode picks the view for you (a game, music, Claude working, otherwise your views take turns) · only the changed
+parts of the e-ink screen are repainted, with regular full flashes and a nightly deep clean against ghosting · night dimming ·
+HTTPS with a pinned certificate and token even on the cable, and the Kindle opens no ports.
 
 <sub>All clips are simulated: every picture is the real renderer's output from made-up data (the bus view uses live public
 transit data), and every tap goes through the same code a real tap reaches. MP4 versions are in [`docs/media/`](docs/media).</sub>

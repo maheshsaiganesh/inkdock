@@ -341,7 +341,55 @@ def clip_mirror(hub: Hub) -> Clip:
     return c
 
 
-CLIPS = {"tour": clip_tour, "control-center": clip_control_center, "calendar": clip_calendar, "claude": None,
+def clip_performance(hub: Hub) -> Clip:
+    """Performance while a game runs (stats changing every few seconds), then the game ends and the slots switch to apps + music."""
+    import math
+    from collections import deque
+    from dataclasses import replace
+    from inkdock import canvas
+    from inkdock.hub import MODES
+    from inkdock.pc_collect import HISTORY
+    s0, h0, f0 = mock.pc_sample()
+
+    def frame(k: int, playing: bool) -> Image.Image:
+        n = HISTORY
+        hist = {
+            "cpu_util": deque((38 + 22 * math.sin((i + 6 * k) / 9) + 6 * math.sin((i + k) / 2.3) for i in range(n)), maxlen=n),
+            "gpu_util": deque((min(99, 84 + 12 * math.sin((i + 6 * k) / 14) + 3 * math.sin(i / 1.7)) if playing or i < n - 8 * k
+                               else 12 + 4 * math.sin(i / 3) for i in range(n)), maxlen=n),
+            "cpu_temp": deque((56 + 5 * math.sin((i + 6 * k) / 11) for i in range(n)), maxlen=n),
+            "gpu_temp": deque((65 + 4 * math.sin((i + 6 * k) / 13) for i in range(n)), maxlen=n),
+            "ram": deque((51 + 3 * math.sin((i + 6 * k) / 20) for i in range(n)), maxlen=n),
+            "down": deque((abs(math.sin((i + 6 * k) / 7)) * 14000 for i in range(n)), maxlen=n),
+            "up": deque((abs(math.sin((i + 6 * k) / 5)) * 1800 for i in range(n)), maxlen=n),
+        }
+        fps = [144, 139, 147, 141][k % 4]
+        series = [max(3.0, 1000 / fps + 0.35 * math.sin((i + 13 * k) / 1.9)) for i in range(240)]
+        for i in ((40 + 25 * k) % 240, (130 + 25 * k) % 240):
+            series[i] = 19.0 + 3 * (k % 2)
+        sample = replace(s0, cpu_util=[34, 41, 37, 45][k % 4], gpu_util=[96, 94, 97, 95][k % 4] if playing else 11,
+                         cpu_temp=[58.4, 59.1, 60.2, 59.6][k % 4], cpu_temp_now=[61, 62, 63, 61][k % 4],
+                         gpu_temp=[66.2, 67.0, 67.8, 67.3][k % 4] if playing else 49.0, gpu_hotspot=[81, 82, 83, 82][k % 4],
+                         net_down_kbs=[11800, 9400, 13200, 10100][k % 4], net_up_kbs=[1450, 1300, 1720, 1180][k % 4])
+        fs = replace(f0, fps=fps, avg_ms=1000 / fps, low1=[118, 112, 121, 115][k % 4], low01=[44, 47, 41, 45][k % 4],
+                     jitter_ms=[0.42, 0.51, 0.38, 0.47][k % 4], stutters=3 + k // 2, series=series)
+        ctx = replace(hub._ctx("performance", True), sample=sample, hist=hist, frames=fs if playing else None, fps_idle=not playing,
+                      top_procs=None if playing else [("Example Browser", 6.0, 3.1e9), ("Example Editor", 3.0, 1.5e9),
+                                                       ("Example Player", 1.0, 4.1e8)])
+        return ms.upright(canvas.finish(MODES["performance"](ctx)), True)
+
+    c = Clip("performance")
+    c.screen = frame(0, True)
+    c.hold(1.6, "While you game: FPS, load and temperatures")
+    for k in (1, 2, 3):
+        c.repaint(frame(k, True), flash=False)
+        c.hold(1.4, "Frame pacing: 1 % / 0.1 % lows, jitter, stutters" if k >= 2 else None)
+    c.repaint(frame(3, False), flash=True)
+    c.hold(2.4, "No game: the busiest apps and what is playing")
+    return c
+
+
+CLIPS = {"tour": clip_tour, "performance": clip_performance, "control-center": clip_control_center, "calendar": clip_calendar, "claude": None,
          "rotate": clip_rotate, "bus": clip_bus, "mirror": clip_mirror}
 
 
