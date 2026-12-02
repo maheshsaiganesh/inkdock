@@ -4,8 +4,8 @@
 
 **Turn a jailbroken Kindle into an always-on e-ink dashboard for your PC or Mac.**
 
-Live system stats and FPS · weather and now playing · calendar, reminders and assignments · live buses ·
-Claude Code with tap-to-approve · a mirror of your screen. Like iPhone StandBy, on paper.
+Mirror your PC's screen · tap live bus stops · approve Claude Code from the Kindle · all run from a desktop app.<br>
+Plus system stats and FPS, weather and now playing, and your calendar. Like iPhone StandBy, on paper.
 
 [![Tests](https://github.com/maheshsaiganesh/inkdock/actions/workflows/tests.yml/badge.svg)](https://github.com/maheshsaiganesh/inkdock/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -15,7 +15,7 @@ Claude Code with tap-to-approve · a mirror of your screen. Like iPhone StandBy,
 
 <img src="docs/media/tour.gif" alt="Tapping through the views on a Kindle: PC stats, weather with now playing, the week, live buses, Claude Code" width="860">
 
-[Features](#features) · [Demos](#demos) · [The app](#the-inkdock-app) · [Quick start](#quick-start) · [Compatibility](#compatibility) · [Documentation](#documentation) · [How it works](#how-it-works) · [Contributing](#contributing)
+[Highlights](#highlights) · [Everything else](#everything-else) · [Quick start](#quick-start) · [Compatibility](#compatibility) · [Documentation](#documentation) · [How it works](#how-it-works) · [Contributing](#contributing)
 
 </div>
 
@@ -25,52 +25,94 @@ Your computer draws every picture; the Kindle only downloads it and paints it wi
 nothing heavy, sips battery, and works over a **plain USB cable** (no Wi-Fi at all) or wirelessly through **Tailscale**.
 Unplug it and it is a normal Kindle again after 15 seconds.
 
-## Features
+## Highlights
 
-**The standouts**
-- **Screen mirror:** hold two fingers for 3 seconds and the Kindle shows your PC's screen in 16 greys, with tap and pinch zoom.
-  Keep an eye on a long build or render from across the desk.
-- **Live bus stops:** routes on a street map, live buses with headings, and the next arrivals for your stops. **Tap any stop on
-  the map** to see what is coming there.
-- **Claude Code on your desk:** the task, plan step, plan usage and other sessions. When Claude asks permission to run something,
-  the command appears on the Kindle and you **tap Allow or Deny** right there.
+<table>
+<tr>
+<td width="50%"><a href="docs/media/mirror.gif"><img src="docs/images/demo-mirror.png" alt="Play: holding two fingers mirrors the PC's screen on the Kindle"></a></td>
+<td width="50%">
 
-**Everything else**
+### Screen mirror
+
+Hold two fingers on the Kindle for 3 seconds and it shows your **PC's screen** in 16 greys. Keep an eye on a long build,
+a render or a download from across the desk. Tap or pinch to zoom, drag to move, and the same hold takes you back.
+Dark themes are turned into dark-on-paper automatically.
+
+<sub>Click the picture to play the clip.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/images/control-panel-dashboard.png"><img src="docs/images/control-panel-dashboard.png" alt="The InkDock app: a live preview of the Kindle and the order of its views"></a></td>
+<td width="50%">
+
+### The InkDock app
+
+A control panel for **Windows and macOS** (an app on the Mac, Start-menu shortcuts on Windows):
+
+- a **live preview** of every view, exactly as the Kindle will show it, and *Show on Kindle* to pin one
+- **drag-and-drop** order for the views your taps visit
+- **every setting**, applied immediately ([Settings tab](docs/images/control-panel-settings.png))
+- **health checks with one-click repair**, a security self-check, and the Kindle's files and log
+  ([System tab](docs/images/control-panel-system.png))
+
+It only listens on your own computer and needs a per-install login.
+</td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/media/bus.gif"><img src="docs/images/demo-bus.png" alt="Play: tapping a stop on the live Ohio State bus map shows its arrivals"></a></td>
+<td width="50%">
+
+### Live bus stops
+
+Your campus or city buses **live on a street map**: every route, every bus with its heading, and the next arrivals at your
+two stops. **Tap any stop on the map** to see what is coming there; tap again to close. Shown: the Ohio State campus
+buses, with the stops by the Ohio Union.
+
+<sub>Click the picture to play the clip.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/media/claude.gif"><img src="docs/images/demo-claude.png" alt="Play: Claude Code asks permission and the request is allowed with a tap"></a></td>
+<td width="50%">
+
+### Claude Code on your desk
+
+See what Claude Code is doing: the task, its plan step, your plan usage and your other sessions. When Claude asks permission
+to run something, **the command appears on the Kindle and you tap Allow or Deny** right there. Nothing is ever allowed on
+its own.
+
+<sub>Click the picture to play the clip.</sub>
+</td>
+</tr>
+</table>
+
+## Everything else
+
 - **Performance:** CPU/GPU load and temperatures, RAM, network, and while you game, **FPS and frame pacing** (1 % / 0.1 % lows,
   stutters) via PresentMon. On a Mac: battery, charger, thermal state, memory pressure, top apps.
-- **Weather + now playing:** a big clock, the forecast (Open-Meteo, no account needed), and the song that is playing with its album art.
+- **Weather + now playing:** a big clock, the forecast (Open-Meteo, no account needed) and the song that is playing, with its album art.
 - **Calendar:** one tab with a tappable **Day / Week / Reminders / Assignments** toggle: Apple Calendar and Reminders, any `.ics`
   feed, and Canvas LMS due dates.
-- **Auto mode:** a game shows Performance, music shows the track, Claude working shows Claude, otherwise your views rotate.
-- **Made for e-ink:** partial repaints of only what changed, periodic full flashes and a nightly deep clean against ghosting,
-  night dimming, portrait and landscape, Flip 180°.
-- **[The InkDock app](#the-inkdock-app)** on Windows and macOS: live preview, view order, every setting, health checks and one-click repair.
+- **Auto mode:** a game shows Performance, music shows the track, Claude working shows Claude; otherwise your views take turns.
+- **The Control Center:** swipe down from the top for brightness, airplane mode, refresh, rotate, Flip 180°, USB drive and exit.
+- **Made for e-ink:** only the changed parts of the screen are repainted, with regular full flashes and a nightly deep clean against
+  ghosting, night dimming, and every view in landscape and portrait.
 - **Private by design:** HTTPS with a pinned certificate and token even on the cable; the Kindle opens no ports; nothing leaves your machines.
 
-## Demos
-
-Simulated clips: every picture is the real renderer's output, and every tap goes through the same code a real tap reaches.
-**Click a picture to play it.** MP4 versions are in [`docs/media/`](docs/media).
-
-| Screen mirror | Live bus stops | Claude Code |
-|:-:|:-:|:-:|
-| [<img src="docs/images/demo-mirror.png" width="300" alt="Play: holding two fingers mirrors the PC's screen on the Kindle">](docs/media/mirror.gif) | [<img src="docs/images/demo-bus.png" width="300" alt="Play: tapping a stop on the live bus map shows its arrivals">](docs/media/bus.gif) | [<img src="docs/images/demo-claude.png" width="300" alt="Play: Claude Code asks permission and the request is allowed with a tap">](docs/media/claude.gif) |
-| Hold two fingers for 3 s: your PC's screen, with zoom | Tap a stop on the map to see what is coming | Claude asks; you tap Allow or Deny on the Kindle |
-
 <details>
-<summary><b>▶ More: the Control Center</b> (swipe down for brightness, airplane mode, rotate, flip, USB drive, exit)</summary>
+<summary><b>▶ Clip: the Control Center</b></summary>
 <br>
 <img src="docs/media/control-center.gif" width="820" alt="Swiping down opens the Control Center; tapping + raises the brightness; airplane mode turns on; the menu closes">
 </details>
 
 <details>
-<summary><b>▶ More: the calendar toggle</b> (Day, Week, Reminders and Assignments in one tab)</summary>
+<summary><b>▶ Clip: the calendar toggle</b></summary>
 <br>
 <img src="docs/media/calendar.gif" width="820" alt="Tapping Day, Reminders, Assignments and Week in the calendar toggle bar">
 </details>
 
 <details>
-<summary><b>▶ More: rotate</b> (hold one finger for 3 seconds; every view has a portrait layout)</summary>
+<summary><b>▶ Clip: rotating to portrait</b></summary>
 <br>
 <img src="docs/media/rotate.gif" width="560" alt="Holding one finger rotates the dashboard; the Kindle turns to portrait">
 </details>
@@ -95,17 +137,8 @@ Simulated clips: every picture is the real renderer's output, and every tap goes
 
 </details>
 
-## The InkDock app
-
-A control panel for the dashboard, on **Windows and macOS**. It opens as an app (macOS: `InkDock.app`, built by
-`scripts/make-mac-app.sh`; Windows: Start-menu and desktop shortcuts from `scripts/make-windows-app.ps1`), or run
-`python -m inkdock gui`. It only listens on your own computer (`127.0.0.1`) and needs a per-install login cookie.
-
-| | |
-|---|---|
-| [<img src="docs/images/control-panel-dashboard.png" width="440" alt="The Dashboard tab: a live preview and the carousel">](docs/images/control-panel-dashboard.png) | **Dashboard**<br>• A **live preview** of every view, in landscape and portrait, exactly as the Kindle will show it<br>• **Show on Kindle**: pin a view for 10 minutes or longer<br>• The **carousel**: drag views into the order your taps visit them, and switch any off<br>• **Update the Kindle client** without a cable (checked by its hash, with the old copy kept) |
-| [<img src="docs/images/control-panel-settings.png" width="440" alt="The Settings tab">](docs/images/control-panel-settings.png) | **Settings**<br>• Auto mode, idle rotation and how often each view refreshes<br>• Now playing, units, your bus stops and routes, the Claude view, cable hand-over<br>• Changes apply **immediately**, and travel between your computers through a shared folder if you set one |
-| [<img src="docs/images/control-panel-system.png" width="440" alt="The System tab: health, security check, Kindle files">](docs/images/control-panel-system.png) | **System**<br>• **Health and one-click repair** (*Fix / Resume*): cable, network address, drive mode, calendar permission<br>• A **security self-check**: listening sockets, file permissions, firewall, admin rights<br>• **Kindle files**: edit the dashboard profiles, read the Kindle's log and install the client while it is a USB drive (nothing else on the Kindle is reachable) |
+<sub>All clips are simulated: every picture is the real renderer's output from made-up data (the bus view uses live public
+transit data), and every tap goes through the same code a real tap reaches. MP4 versions are in [`docs/media/`](docs/media).</sub>
 
 ## Quick start
 
