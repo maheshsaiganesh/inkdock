@@ -45,4 +45,20 @@ jobs:
         shell: bash
         env:
           PYTHON: python
-        run: bash tests/run_all.sh
+        run: |
+          set -o pipefail
+          bash tests/run_all.sh 2>&1 | tee test-output.log
+      - name: Show what failed
+        if: failure()
+        shell: bash
+        run: |
+          # each failing line becomes an annotation on the run page (readable without opening the log)
+          grep -E "^(FAIL|ERROR):|  FAIL  |Error:|SOMETHING FAILED|RESULT:|privacy check" test-output.log | head -40 |
+            while IFS= read -r line; do echo "::error title=tests::${line:0:400}"; done
+      - name: Keep the full test log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-output-${{ matrix.os }}
+          path: test-output.log
+          retention-days: 14
