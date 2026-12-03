@@ -3,7 +3,7 @@
     python scripts/make_demos.py                    # every clip (needs ffmpeg on PATH)
     python scripts/make_demos.py tour claude        # just these
     python scripts/make_demos.py --cover art.jpg --track ... --bus-config my-bus.json --bus-stops A B --bus-bounds S W N E
-        (the same options as make_screenshots.py: album art, and a live bus map instead of the synthetic one)
+        (the same options as make_screenshots.py: album art, a --desktop screenshot for the mirror, and a live bus map)
 
 Every picture on the simulated Kindle is rendered by the real view code from made-up data (see make_screenshots.py), and every
 tap goes through the same handler a real tap reaches (calendar toggle, bus stops, Claude's buttons, the menu layout). The finger,
@@ -398,6 +398,7 @@ def main() -> int:
     ap.add_argument("clips", nargs="*", help=f"which clips (default: all): {', '.join(CLIPS)}")
     ap.add_argument("--cover"); ap.add_argument("--track"); ap.add_argument("--artist"); ap.add_argument("--album")
     ap.add_argument("--bus-config"); ap.add_argument("--bus-stops", nargs=2); ap.add_argument("--bus-bounds", nargs=4)
+    ap.add_argument("--desktop", help="a screenshot for the screen mirror instead of the synthetic editor")
     args = ap.parse_args()
     if not shutil.which("ffmpeg"):
         raise SystemExit("ffmpeg is needed (macOS: brew install ffmpeg; Windows: winget install ffmpeg)")
@@ -408,7 +409,7 @@ def main() -> int:
                                         ("album", args.album)) if v})
     cfg = ms.gallery_config()
     live = ms.live_bus(args) if args.bus_config else None
-    patches = ms.data_patches()
+    patches = ms.data_patches() + ([ms.desktop_patch(args.desktop)] if args.desktop else [])
     if live:
         cfg = {**cfg, "bus": live[0]}
         patches.append(patch.object(mock, "bus", lambda: live[1]))

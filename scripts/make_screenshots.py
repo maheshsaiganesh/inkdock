@@ -2,6 +2,7 @@
 
     python scripts/make_screenshots.py            # writes docs/images/*.png
     python scripts/make_screenshots.py --cover art.jpg --track "Title" --artist "Artist" --album "Album"
+    python scripts/make_screenshots.py --desktop desktop.png    (a screenshot the screen mirror shows instead of the synthetic editor)
     python scripts/make_screenshots.py --bus-config my-bus.json --bus-stops 305 605 --bus-bounds 39.994 -83.020 40.0015 -82.998
         (the bus shot from a LIVE transit API instead of the synthetic map: my-bus.json holds your [bus] section as JSON,
          {"api": ..., "routes": [...]}; it is read, never copied, and the map backdrop is OpenStreetMap)
@@ -60,6 +61,12 @@ TRACK = {"title": "Paper Lanterns", "artist": "The Quiet Hours", "album": "North
 def playback():
     art = Path(TRACK["cover"]).read_bytes() if TRACK["cover"] else cover_art()
     return nowplaying.Playback(TRACK["title"], TRACK["artist"], TRACK["album"], art, True, "Music")
+
+
+def desktop_patch(path: str):
+    """Show this screenshot in the screen mirror instead of the synthetic editor; it goes through the mirror's real e-ink conversion."""
+    desk = Image.open(path).convert("RGB")
+    return patch.object(screen, "mock_grab", lambda: desk.copy())
 
 
 def calendar(today: date | None = None, tz: str = "UTC"):
@@ -359,12 +366,13 @@ def main() -> int:
     ap.add_argument("--bus-config", help="JSON file with your [bus] section (api, routes): the bus shot uses live data")
     ap.add_argument("--bus-stops", nargs=2, default=None, help="the two stop ids shown as A and B")
     ap.add_argument("--bus-bounds", nargs=4, default=None, help="map window: south west north east (degrees)")
+    ap.add_argument("--desktop", help="a screenshot (png/jpg) for the screen mirror instead of the synthetic editor")
     args = ap.parse_args()
     if args.bus_config and not (args.bus_stops and args.bus_bounds):
         ap.error("--bus-config needs --bus-stops and --bus-bounds")
     TRACK.update({k: v for k, v in (("cover", args.cover), ("title", args.track), ("artist", args.artist), ("album", args.album)) if v})
     cfg = gallery_config()
-    patches = data_patches()
+    patches = data_patches() + ([desktop_patch(args.desktop)] if args.desktop else [])
     live = live_bus(args) if args.bus_config else None   # fetched before anything is patched
     for p in patches:
         p.start()
