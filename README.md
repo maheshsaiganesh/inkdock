@@ -71,7 +71,7 @@ with the stops by the Ohio Union.
 
 ### Performance
 
-While you game: **FPS and frame pacing** (1 % / 0.1 % lows, jitter, stutters, via PresentMon), CPU and GPU load and
+While you game: **FPS and frame pacing** (1% / 0.1% lows, jitter, stutters, via PresentMon), CPU and GPU load and
 temperatures, RAM and network, repainted every few seconds. When the game ends, the same panels show your busiest apps and
 what is playing. On a Mac: battery and charger, thermal state, memory pressure and top apps.
 </td>
@@ -190,7 +190,7 @@ tap **InkDock** in the Kindle's library. A one-time network step (one admin prom
 | **Kindle** | Jailbroken, firmware 5.x, with scriptlet support ([Kindle Modding](https://kindlemodding.org/jailbreaking/)). Tested daily on a **Paperwhite 3**; 15 other models have their screen sizes built in and are expected to work ([list and status](docs/KINDLE-MODELS.md)). The Kindle side is a POSIX shell script, so it runs on both `kindlepw2` and `kindlehf` (armhf) firmware. |
 | **Windows 10/11** | Full support: cable link, PC sensors, FPS / frame pacing, screen mirror, control panel |
 | **macOS** (Apple silicon or Intel) | Full support: cable link, Mac sensors, Apple Calendar + Reminders, control panel |
-| **Linux** | Previews and the frame server; the cable helpers are Windows/macOS only |
+| **Linux (Untested)** | Previews and the frame server; the cable helpers are Windows/macOS only |
 
 ## Documentation
 
