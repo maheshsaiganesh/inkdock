@@ -209,10 +209,35 @@ def upright(png: bytes, landscape: bool) -> Image.Image:
 
 # A Kindle Paperwhite 3 (7th gen) front, in screen pixels (the 6" 300 ppi panel is 1072 x 1448 px = 90.6 x 122.4 mm, ~11.8 px/mm; the
 # device is 117 x 169 mm): a matte black bezel with the screen recessed below it, ~13 mm sides, ~14.5 mm top, a ~32 mm chin with the
-# wordmark, ~9 mm corner radius.
-PW3 = {"side": 156, "top": 171, "chin": 380, "radius": 106, "lip": 10}
-SS = 3   # the body is drawn at 3x and scaled down, so its edges are smooth; the screen itself is pasted 1:1 (never resampled)
+# wordmark, ~9 mm corner radius. It is lit from the top left of the picture: the matte plastic is a touch brighter there, the rounded
+# sides catch the light along the top and left and fall into shadow along the bottom and right, and of the walls down to the panel
+# the top and left ones are in shade while the bottom and right ones catch the light.
+PW3 = {"side": 156, "top": 171, "chin": 380, "radius": 106, "lip": 12}
+SS = 3   # the outline and wordmark are drawn at 3x and scaled down, so their edges are smooth; the screen is pasted 1:1 (never resampled)
 _TEMPLATES: dict = {}
+
+
+def _ramp(n: int, length: int, peak: float) -> list[int]:
+    """n alpha values easing from `peak` down to 0 over the first `length` of them."""
+    return [int(peak * (1 - i / length) ** 2) if i < length else 0 for i in range(n)]
+
+
+def _lit(alpha: Image.Image, peak: int) -> Image.Image:
+    """Scale an alpha mask so its strongest value is `peak`."""
+    top = alpha.getextrema()[1] or 1
+    return alpha.point(lambda v: round(v * peak / top))
+
+
+def _wordmark(W: int, H: int, cy: int, font) -> Image.Image:
+    """The flat grey "kindle" logo on the matte chin, spanning its middle 13%, centred at height cy."""
+    mark = Image.new("L", (W * SS, H * SS), 0)
+    md = ImageDraw.Draw(mark)
+    size = 100 * SS
+    size = int(size * W * SS * 0.132 / md.textlength("kindle", font=font(size, "light")))
+    md.text((W * SS // 2, cy * SS), "kindle", font=font(size, "light"), fill=255, anchor="mm")
+    logo = Image.new("RGBA", mark.size, (110, 110, 114, 255))
+    logo.putalpha(mark)
+    return logo.convert("RGBa").resize((W, H), Image.LANCZOS).convert("RGBA")
 
 
 def device(landscape: bool, sw: int = 1072, sh: int = 1448):
@@ -225,36 +250,64 @@ def device(landscape: bool, sw: int = 1072, sh: int = 1448):
     k = sw / 1072
     side, top, chin, rad, lip = (int(PW3[n] * k) for n in ("side", "top", "chin", "radius", "lip"))
     W, H = sw + 2 * side, sh + top + chin
-    body = Image.new("RGBA", (W * SS, H * SS), (0, 0, 0, 0))
-    d = ImageDraw.Draw(body)
-    d.rounded_rectangle((0, 0, W * SS - 1, H * SS - 1), radius=rad * SS, fill=(40, 40, 43, 255))              # the rim
-    e = 4 * SS
-    d.rounded_rectangle((e, e, W * SS - 1 - e, H * SS - 1 - e), radius=(rad - 4) * SS, fill=(25, 25, 27, 255))   # the matte bezel
-    sx, sy, ex, ey = side * SS, top * SS, (side + sw) * SS, (top + sh) * SS
-    for i in range(lip * SS, 0, -1):   # the bezel slopes down to the recessed screen: lit from the top, darker towards the panel
-        t = i / (lip * SS)
-        d.rectangle((sx - i, sy - i, ex + i, ey + i), outline=(int(10 + 22 * t), int(10 + 22 * t), int(11 + 23 * t), 255))
-    d.text((W * SS // 2, (top + sh + chin // 2) * SS), "kindle", font=font(int(44 * k) * SS, "light"), fill=(110, 110, 114, 255), anchor="mm")
-    body = body.resize((W, H), Image.LANCZOS)
+    shape = Image.new("L", (W * SS, H * SS), 0)
+    ImageDraw.Draw(shape).rounded_rectangle((0, 0, W * SS - 1, H * SS - 1), radius=rad * SS, fill=255)
+    word = _wordmark(W, H, top + sh + chin // 2, font)
+    shape = shape.resize((W, H), Image.LANCZOS)
     box = (side, top, sw, sh)
-    if landscape:
-        body = body.rotate(-90, expand=True)
+    if landscape:   # turned before it is lit, so the light always falls from the top left of the picture
+        shape, word = shape.rotate(-90, expand=True), word.rotate(-90, expand=True)
         box = (H - top - sh, side, sh, sw)
-    bw, bh = box[2], box[3]
-    # the panel sits below the bezel: a soft shadow along its top and left edges (one alpha mask, the larger of the two at the corner)
-    ramp = [max(0, 16 - i) / 16 for i in range(bw + bh)]
-    top_a = Image.new("L", (1, bh)); top_a.putdata([int(52 * ramp[i]) for i in range(bh)])
-    left_a = Image.new("L", (bw, 1)); left_a.putdata([int(30 * ramp[i]) for i in range(bw)])
-    alpha = ImageChops.lighter(top_a.resize((bw, bh)), left_a.resize((bw, bh)))
+        W, H = H, W
+    x0, y0, bw, bh = box
+    # the matte plastic: a broad gradient, brightest at the top left
+    grad = Image.blend(Image.linear_gradient("L").resize((W, H)), Image.linear_gradient("L").rotate(90).resize((W, H)), 0.3)
+    body = Image.composite(Image.new("RGB", (W, H), (19, 19, 21)), Image.new("RGB", (W, H), (36, 36, 39)), grad).convert("RGBA")
+    # the rounded sides: how the softened outline changes a step towards the light gives a highlight along the top and left edges
+    # and a shadow along the bottom and right
+    m = 40
+    soft = Image.new("L", (W + 2 * m, H + 2 * m), 0)
+    soft.paste(shape, (m, m))
+    soft = soft.filter(ImageFilter.GaussianBlur(14 * k))
+    toward = ImageChops.offset(soft, round(3 * k), round(6 * k))   # the outline seen from up and to the left
+    crop = (m, m, m + W, m + H)
+    for diff, colour, peak in ((ImageChops.subtract(soft, toward), (255, 255, 255), 38),
+                               (ImageChops.subtract(toward, soft), (0, 0, 0), 120)):
+        layer = Image.new("RGBA", (W, H), colour + (255,))
+        layer.putalpha(_lit(ImageChops.multiply(diff.crop(crop), shape), peak))
+        body.alpha_composite(layer)
+    # the walls down to the recessed panel, darker towards the panel
+    d = ImageDraw.Draw(body)
+    x1, y1 = x0 + bw - 1, y0 + bh - 1
+    walls = (((5, 5, 6), (20, 20, 22)), ((8, 8, 9), (22, 22, 24)), ((14, 14, 16), (29, 29, 32)), ((12, 12, 14), (26, 26, 29)))
+    for i in range(lip):
+        t, o = i / max(1, lip - 1), i + 1
+        top_c, left_c, bottom_c, right_c = (tuple(round(a + (b - a) * t) for a, b in zip(*w)) + (255,) for w in walls)
+        d.line((x0 - o, y0 - o, x1 + o, y0 - o), fill=top_c)
+        d.line((x0 - o, y0 - o, x0 - o, y1 + o), fill=left_c)
+        d.line((x0 - o, y1 + o, x1 + o, y1 + o), fill=bottom_c)
+        d.line((x1 + o, y0 - o, x1 + o, y1 + o), fill=right_c)
+    body.alpha_composite(word)
+    body.putalpha(shape)
+    # the panel sits below the bezel: it casts a soft shadow onto the panel's top and left edges, and a faint one on the others
+    top_a = Image.new("L", (1, bh)); top_a.putdata(_ramp(bh, round(24 * k), 80))
+    left_a = Image.new("L", (bw, 1)); left_a.putdata(_ramp(bw, round(20 * k), 54))
+    bottom_a = Image.new("L", (1, bh)); bottom_a.putdata(_ramp(bh, round(6 * k), 22)[::-1])
+    right_a = Image.new("L", (bw, 1)); right_a.putdata(_ramp(bw, round(6 * k), 22)[::-1])
+    alpha = top_a.resize((bw, bh))
+    for a in (left_a, bottom_a, right_a):
+        alpha = ImageChops.lighter(alpha, a.resize((bw, bh)))
     shade = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
     shade.putalpha(alpha)
-    pad = int(0.07 * min(body.size))
-    out = Image.new("RGBA", (body.width + 2 * pad, body.height + 2 * pad), (0, 0, 0, 0))
-    shadow = Image.new("RGBA", out.size, (0, 0, 0, 0))
-    shadow.paste((0, 0, 0, 105), (pad, pad + pad // 3), body.getchannel("A"))
-    out.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(pad / 2.4)))
+    # resting on a surface: a wide, soft shadow and a tight, darker one right under the edges
+    pad = int(0.07 * min(W, H))
+    out = Image.new("RGBA", (W + 2 * pad, H + 2 * pad), (0, 0, 0, 0))
+    for a, drop, blur in ((72, pad // 3, pad / 2.4), (125, pad // 18, pad / 14)):
+        shadow = Image.new("RGBA", out.size, (0, 0, 0, 0))
+        shadow.paste((0, 0, 0, a), (pad, pad + drop), shape)
+        out.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(blur)))
     out.alpha_composite(body, (pad, pad))
-    _TEMPLATES[key] = (out, shade, (box[0] + pad, box[1] + pad, bw, bh))
+    _TEMPLATES[key] = (out, shade, (x0 + pad, y0 + pad, bw, bh))
     return _TEMPLATES[key]
 
 
