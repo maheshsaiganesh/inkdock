@@ -37,7 +37,7 @@ CAPTION_H = 150
 SCALE = 0.6                  # the drawn Kindle (2191 px wide in landscape) at this scale: the screen keeps ~870 of its 1448 px
 LINGER = 1.7                 # every pause on a screen is this much longer than the bare timing, so each view can be read
 F = SIDE / 1080              # overlay sizes were tuned at 1080 px
-BG = (255, 255, 255)
+BG = (240, 237, 227)
 OUT = ROOT / "docs" / "media"
 WORK = ROOT / ".cache" / "demos"
 
