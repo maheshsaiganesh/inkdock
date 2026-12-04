@@ -85,6 +85,14 @@ exec sh /mnt/us/inkdock/inkdock.sh autostart
 """
 
 
+def with_cover(script: str) -> str:
+    """A library scriptlet with the InkDock cover (inkdock/cover.py) as its `# Icon:` header line, right after `# Author:`.
+    SH_Integration reads only a scriptlet's first 6 lines, so the line must stay up there."""
+    from .cover import icon_line
+    head, sep, rest = script.partition("# Author: inkdock\n")
+    return head + sep + icon_line() + "\n" + rest if sep else script
+
+
 def panel_lines(panel: tuple[int, int]) -> list[str]:
     """The Kindle's panel (portrait px) and the raw touch range the client divides by. On the tested Paperwhite 3 a tap reports the
     pixel it hit, so the range is the panel size; other models are assumed to do the same until a tap log says otherwise
@@ -115,7 +123,7 @@ def build_auto(out: Path, pc: str = "wired", mac: str = "away", wifi: str = "") 
     # Only ONE entry appears in the Kindle's library; the stop/diagnostic scripts live in /inkdock/tools (hidden from the library)
     tools = kd / "tools"
     tools.mkdir(exist_ok=True)
-    (docs / "InkDock.sh").write_text(AUTO_SCRIPTLET, encoding="utf-8", newline="\n")
+    (docs / "InkDock.sh").write_text(with_cover(AUTO_SCRIPTLET), encoding="utf-8", newline="\n")
     (tools / "dashboard-stop.sh").write_text(STOP_SCRIPTLET, encoding="utf-8", newline="\n")
     (tools / "dashboard-test.sh").write_text(TEST_SCRIPTLET, encoding="utf-8", newline="\n")
     return [kd / "inkdock.sh", kd / "menu.layout", kd / "menu", kd / "auto.conf", docs / "InkDock.sh",
@@ -148,9 +156,9 @@ def build(cfg: dict, profile: str, url: str, cert: str | None, public_ca: bool, 
 
     shutil.copy2(ROOT / "kindle/inkdock/inkdock.sh", kd / "inkdock.sh")
     written.append(kd / "inkdock.sh")
-    (docs / f"InkDock - {profile}.sh").write_text(_scriptlet(profile), encoding="utf-8", newline="\n")
-    (docs / "InkDock Test.sh").write_text(TEST_SCRIPTLET, encoding="utf-8", newline="\n")
-    (docs / "InkDock Stop.sh").write_text(STOP_SCRIPTLET, encoding="utf-8", newline="\n")
+    (docs / f"InkDock - {profile}.sh").write_text(with_cover(_scriptlet(profile)), encoding="utf-8", newline="\n")
+    (docs / "InkDock Test.sh").write_text(with_cover(TEST_SCRIPTLET), encoding="utf-8", newline="\n")
+    (docs / "InkDock Stop.sh").write_text(with_cover(STOP_SCRIPTLET), encoding="utf-8", newline="\n")
     written += [docs / f"InkDock - {profile}.sh", docs / "InkDock Test.sh", docs / "InkDock Stop.sh"]
 
     lines = [f"# inkdock profile '{profile}' (generated)", f'MODES="{" ".join(modes)}"',

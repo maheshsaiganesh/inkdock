@@ -47,8 +47,13 @@ check() { if [ "$2" = "$3" ]; then echo "  PASS  $1"; pass=$((pass+1)); else ech
 reset() { rm -rf "$T/base/state" "$T/spawn.log" "$T/lipc.log" "$T/src/host" "$ST/pcup"; mkdir -p "$T/base/state" "$T/base/cache"; echo 0 > $ST/drive; echo 0 > $ST/net; echo 1 > $ST/dockfile; echo 1 > $ST/charging; : > $T/spawn.log; : > $T/base/inkdock.log; }
 run_watch() { bash --posix "$T/base/inkdock.sh" autowatch > /dev/null 2>&1 & W=$!; sleep "${1:-4}"; kill -TERM $W 2>/dev/null; wait $W 2>/dev/null; }
 spawned() { grep -c "inkdock.sh loop $1" "$T/spawn.log"; }
+# GROUP=A..E runs one independent group of scenarios (tests/run_all.sh runs the five side by side, each in its own temp folder);
+# no GROUP runs them all, one after another, as before.
+g() { [ -z "${GROUP:-}" ] || [ "$GROUP" = "$1" ]; }
+WIFI_CONF='AUTO_PC=wired\nAUTO_MAC=away\nAUTO_PC_IP=192.168.15.200\nAUTO_HOST_MAX_AGE=300\nAUTO_PC_WAIT=2\nAUTO_RETRY_SECONDS=2\nAUTO_MAX_TRIES=2\nAUTO_SETTLE=0\nAUTO_WIFI=tailnet\n'
 now=$(date +%s)
 
+if g A; then
 echo "S1  PC left a fresh note -> wired, no USB switching by the watcher"
 reset; echo "pc $now" > $T/src/host; run_watch
 check "spawned wired" "$(spawned wired)" 1; check "away not spawned" "$(spawned away)" 0; check "note consumed" "$([ -e $T/src/host ] && echo kept || echo gone)" gone; check "net untouched" "$(cat $ST/net)" 0
@@ -72,6 +77,8 @@ echo "S4b the PC comes up late (after the old 10 s window) -> still wired"
 reset; ( sleep 2; touch $ST/pcup ) & run_watch 9
 check "spawned wired" "$(spawned wired)" 1; check "away never spawned" "$(spawned away)" 0
 
+fi
+if g B; then
 echo "S5  a computer has the drive mounted (driveModeState=1) -> do nothing"
 reset; echo 1 > $ST/drive; echo "pc $now" > $T/src/host; run_watch
 check "nothing spawned" "$(( $(spawned wired) + $(spawned away) ))" 0; check "net untouched" "$(cat $ST/net)" 0; check "note kept for later" "$([ -e $T/src/host ] && echo kept || echo gone)" kept
@@ -117,6 +124,8 @@ reset; printf '\n# UPDATED_FOR_TEST\n' >> "$T/src/inkdock.sh"; echo "pc $now" > 
 check "RAM client updated from the mounted source" "$(grep -c '# UPDATED_FOR_TEST' "$T/base/inkdock.sh")" 1
 check "new client was present when the loop spawned" "$(grep -c client-refreshed "$T/spawn.log")" 1
 
+fi
+if g C; then
 echo "S12 no note yet: wait AUTO_SETTLE before flipping the USB network (a computer may still be mounting the drive)"
 reset; printf 'AUTO_PC=wired\nAUTO_MAC=away\nAUTO_PC_IP=192.168.15.200\nAUTO_HOST_MAX_AGE=300\nAUTO_PC_WAIT=3\nAUTO_RETRY_SECONDS=2\nAUTO_MAX_TRIES=2\nAUTO_SETTLE=4\n' > "$T/src/auto.conf"; touch $ST/pcup
 bash --posix "$T/base/inkdock.sh" autowatch > /dev/null 2>&1 & W=$!; sleep 2
@@ -139,8 +148,9 @@ reset; echo 0 > $ST/dockfile; echo 0 > $ST/charging; : > $T/base/state/ui.frozen
 check "stock UI thawed" "$([ -f $T/base/state/ui.frozen ] && echo still-frozen || echo thawed)" thawed
 check "Wi-Fi switched back on" "$(grep -c 'wirelessEnable 1' $T/lipc.log)" 1
 
+fi
+if g D; then
 echo "S14 wireless: on a charger (no USB carrier), nobody on the cable -> the Tailscale profile starts after the first try"
-WIFI_CONF='AUTO_PC=wired\nAUTO_MAC=away\nAUTO_PC_IP=192.168.15.200\nAUTO_HOST_MAX_AGE=300\nAUTO_PC_WAIT=2\nAUTO_RETRY_SECONDS=2\nAUTO_MAX_TRIES=2\nAUTO_SETTLE=0\nAUTO_WIFI=tailnet\n'
 printf "$WIFI_CONF" > "$T/src/auto.conf"; : > "$T/src/tailnet.conf"; export INKDOCK_USB_CARRIER=$ST/carrier
 reset; echo 0 > $ST/carrier; run_watch 11   # one try on the cable is ~5 s here (2 s wait + the 3 s USB switch back)
 check "tailnet spawned once" "$(spawned tailnet)" 1; check "wired not spawned" "$(spawned wired)" 0
@@ -163,6 +173,9 @@ reset; echo 0 > $ST/carrier; rm -f "$T/src/tailnet.conf" "$T/base/tailnet.conf";
 check "AUTO_WIFI without its profile on the Kindle starts nothing" "$(spawned tailnet)" 0
 printf 'AUTO_PC=wired\nAUTO_MAC=away\nAUTO_WIFI=bad name\n' > "$T/src/auto.conf"; reset; run_watch 2
 check "a bad AUTO_WIFI is refused" "$(grep -c 'AUTO_WIFI must be a profile name' $T/base/inkdock.log)" 1
+fi
+if g E; then
+export INKDOCK_USB_CARRIER=$ST/carrier; echo 0 > $ST/carrier
 echo "S18 Menu > Reconnect PC on the pushed-pictures profile: the cable first, then Tailscale, else back where it was"
 printf 'AUTO_PC=wired
 AUTO_MAC=away
@@ -178,13 +191,14 @@ check "the PC answers on the cable -> wired (the old Mac note does not decide ag
 reset; echo away > $T/base/state/reconnect.req; run_watch 9
 check "no PC and no wireless profile -> back to the pushed pictures (never stranded)" "$(spawned away) $(spawned wired) $(grep -c "no PC found; back to 'away'" $T/base/inkdock.log) $(cat $ST/net)" "1 0 1 0"
 printf "$WIFI_CONF" > "$T/src/auto.conf"; : > "$T/src/tailnet.conf"; : > "$T/base/tailnet.conf"
-reset; echo away > $T/base/state/reconnect.req; echo 1 > $ST/carrier; run_watch 9
+reset; echo away > $T/base/state/reconnect.req; echo 1 > $ST/carrier; run_watch 15   # one cable try first (~5 s here, slower on a Windows runner)
 check "no PC on the cable but a wireless profile -> the PC over Tailscale" "$(spawned tailnet) $(spawned away) $(grep -c 'trying it over Tailscale' $T/base/inkdock.log)" "1 0 1"
 reset; echo 1 > $ST/drive; echo away > $T/base/state/reconnect.req; run_watch 3
 check "a computer has the drive mounted: the request waits, nothing is switched" "$(( $(spawned wired) + $(spawned away) + $(spawned tailnet) )) $(cat $ST/net) $([ -e $T/base/state/reconnect.req ] && echo kept)" "0 0 kept"
 reset; date +%s > $T/base/state/handoff; touch $ST/pcup; run_watch 5
 check "S19 a dashboard handing over to another (the mirror hop): the watcher starts nothing meanwhile" "$(( $(spawned wired) + $(spawned away) + $(spawned tailnet) )) $(cat $ST/net)" "0 0"
 unset INKDOCK_USB_CARRIER
+fi
 
 echo; echo "RESULT: $pass passed, $fail failed"
 rm -f "$T/src/away.conf"

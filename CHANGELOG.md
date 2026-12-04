@@ -5,6 +5,36 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Screen mirror as a live stream (`/stream`, `[screen] stream`): only the changed rectangles, painted on the Kindle by a small
+  LuaJIT helper (KOReader's `luajit`) with the fast DU waveform while the display changes and in 16 greys once it is still.
+- Without the stream, mirror pictures are painted with KOReader's `fbink` and the fast waveform (`MIRROR_PAINT`).
+- Performance from either computer: with `[peer]` on a PC and a Mac, `[performance] source = "auto"` shows the one running a game,
+  otherwise the one used last. When both have fresh stats, PC and Mac buttons on the Kindle override Auto for 20 minutes.
+- The PC shows Calendar and Reminders straight from the Mac while the Mac is awake.
+- Resting: while nobody is at either computer, the Kindle refreshes less often, caps its frontlight and delays cleaning flashes.
+- Codex sessions in the Claude task view.
+- Unplugged or left on a power-only charger, a dashboard continues over Wi-Fi on the wireless profile (`WIRELESS_PROFILE`, default
+  `tailnet`) until `BATTERY_MIN` %, instead of giving the screen back. `WIRELESS_PROFILE=none` keeps the old behaviour.
+- The Control Center's PC button follows the link: **PC screen** while the PC answers, **Back to dashboard** while its screen is
+  mirrored, **Reconnect PC** when the PC is not found (Kindle script 20261203.5, with the rebuilt menu pictures).
+- A cover for InkDock in the Kindle's library, inline in the scriptlet (`# Icon:`), for the bundle and the KPM package.
+- `scripts/make_panel_screenshots.py` renders the control panel screenshots with a connected (synthetic) Kindle.
+
+### Changed
+- The mirror notices display changes sooner (`[screen] poll` 0.4 s, `min_interval` 0.3 s).
+- Server log lines start with the local time.
+- The Kindle never accepts a client update older than the one it runs.
+- The install guide's jailbreak step now links to the Kindle Modding guide instead of describing a method.
+- `scripts/privacy_check.py --added` judges only the lines a change adds.
+- The Kindle's own view changes (its timed carousel, Auto again after a pause) no longer count as someone touching it, so it still rests.
+- `tests/run_all.sh` runs the auto-watcher scenarios in five parallel groups: a full run takes about 80 s instead of about 5 min.
+
+### Fixed
+- The control panel no longer calls the Kindle's files "not present" while the Kindle is not mounted as a drive.
+- The "Performance shows" setting's menu is no longer squeezed to nothing by its help text.
+- The change watch no longer gives up when something on the way (seen over Tailscale) drops held requests: it holds for less time.
+
 ## [1.1.0] - 2026-12-03
 
 ### Added

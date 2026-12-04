@@ -27,6 +27,17 @@ mkdir -p "$PKG/payload"
 cp -R "$ROOT/kindle/kpm/." "$PKG/"
 cp "$ROOT/kindle/inkdock/inkdock.sh" "$PKG/payload/inkdock.sh"
 find "$PKG" \( -name '.DS_Store' -o -name '._*' \) -delete
+# the library cover (kindle/cover.png, drawn by inkdock/cover.py) goes inline into the scriptlet, right after "# Author:"
+# (SH_Integration reads only the first 6 lines of a scriptlet)
+"$PY" - "$PKG/scriptlets/InkDock.sh" "$ROOT/kindle/cover.png" <<'PYEOF'
+import base64, sys
+path, cover = sys.argv[1], sys.argv[2]
+s = open(path, encoding="utf-8").read()
+head, sep, rest = s.partition("# Author: inkdock\n")
+assert sep, "the scriptlet has no '# Author: inkdock' line"
+line = "# Icon: data:image/png;base64," + base64.b64encode(open(cover, "rb").read()).decode("ascii") + "\n"
+open(path, "w", encoding="utf-8", newline="\n").write(head + sep + line + rest)
+PYEOF
 chmod 755 "$PKG"/*.sh "$PKG"/scriptlets/*.sh "$PKG"/payload/inkdock.sh
 for f in "$PKG"/*.sh "$PKG"/scriptlets/*.sh "$PKG"/payload/inkdock.sh; do
     head -n 1 "$f" | grep -qx '#!/bin/sh' || { echo "$f: must start with #!/bin/sh" >&2; exit 1; }

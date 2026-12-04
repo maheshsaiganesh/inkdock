@@ -178,6 +178,9 @@ FIELDS = {
                         "When the Kindle is on Auto: a game running shows Performance, music playing shows Weather with the track, otherwise it rotates through the idle views."),
     "smart.mac_game_detect": _f("bool", "Detect games from GPU load (Mac)", True, "Smart switching",
                                 "No frame-rate counter exists on macOS, so 35% GPU load for 30 s counts as a game."),
+    "performance.source": _f("select", "Performance shows", "auto", "Smart switching",
+                             "auto: the computer running a game, otherwise the one you used last. Needs [peer] on both computers. "
+                             "On the Kindle, the PC and Mac buttons on Performance override this for 20 minutes.", options=["auto", "pc", "mac"]),
     "smart.idle_modes": _f("order", "Idle rotation", ["calendar", "weather", "bus"], "Smart switching",
                            "The views Auto cycles through when nothing else is going on. Switch one off to skip it; drag to change the order.",
                            options=["calendar", "weather", "bus"]),
@@ -201,6 +204,8 @@ FIELDS = {
     "claude.enabled": _f("bool", "Show the Claude view", True, "Claude",
                          "While Claude Code is working on this computer the Kindle shows its progress first, and its permission requests "
                          "with Allow / Deny. Needs `python -m inkdock claude-setup` once."),
+    "codex.enabled": _f("bool", "Include Codex in the task view", True, "Claude",
+                         "Shows the newest local Codex task in the same view while it is active. Reads session files only; no setup or account access is needed."),
     "refresh.claude": _f("int", "Claude", 30, "How often the Kindle refreshes",
                          "A Kindle with the current script hears about changes at once; this is only the fallback.", unit="seconds"),
     "wired.auto_eject": _f("bool", "Hand the Kindle over automatically", False, "Cable",
@@ -724,6 +729,11 @@ def make_handler(hub, ip: str):
                     key = body["key"]
                     kind, restart = FIELDS[key]["type"], FIELDS[key]["restart"]
                     val = _coerce(kind, body["value"])
+                    if key == "performance.source" and not _valid(key, val):
+                        raise ValueError("choose auto, pc or mac")
+                    if key == "performance.source" and hasattr(hub, "set_perf_source"):   # also tells the other computer at once
+                        hub.set_perf_source(val)
+                        return self._send(200, {"ok": True, "restart_needed": False, "value": val})
                     _set(hub.cfg, key, val)
                     if key.startswith("refresh."):
                         hub.refresh[key[8:]] = val

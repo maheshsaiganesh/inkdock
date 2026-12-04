@@ -1,6 +1,7 @@
 """Privacy guard: refuses a commit that stages personal or secret information.
 
   python scripts/privacy_check.py --staged     what is about to be committed (this is what the pre-commit hook runs)
+  python scripts/privacy_check.py --added      only the LINES the staged changes add (a release: text already published is not re-judged)
   python scripts/privacy_check.py --all        every tracked file
   python scripts/privacy_check.py --history    every file in every commit (what a push would publish)
 
@@ -86,12 +87,45 @@ def check_paths(paths: list[str], show) -> list[str]:
     return bad
 
 
+def added_lines(diff: str) -> dict[str, list[tuple[int, str]]]:
+    """`git diff -U0` text -> {path: [(line number in the new file, added text)]}. Deleted files and removed lines are not listed."""
+    out: dict[str, list[tuple[int, str]]] = {}
+    path, n = None, 0
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = None if line[4:] == "/dev/null" else line[6:] if line.startswith("+++ b/") else line[4:]
+            if path is not None:
+                out.setdefault(path, [])
+        elif line.startswith("@@"):
+            m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", line)
+            n = int(m.group(1)) if m else 0
+        elif path is not None and line.startswith("+"):
+            out[path].append((n, line[1:]))
+            n += 1
+    return out
+
+
+def check_added(diff: str) -> list[str]:
+    mine, bad = own_patterns(), []
+    for p, lines in added_lines(diff).items():
+        if FORBIDDEN_PATH.search(p):
+            bad.append(f"{p}: a file that must never be committed")
+            continue
+        if Path(p).suffix.lower() in SKIP_SUFFIX:
+            continue
+        for n, text in lines:
+            bad += [re.sub(r"^([^:]*):1:", lambda m: f"{m.group(1)}:{n}:", f, count=1) for f in scan_text(p, text, mine)]
+    return bad
+
+
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else "--staged"
     problems: list[str] = []
     if mode == "--staged":
         names = git("diff", "--cached", "--name-only", "--diff-filter=ACM").splitlines()
         problems = check_paths(names, lambda p: git("show", f":{p}"))
+    elif mode == "--added":
+        problems = check_added(git("diff", "--cached", "-U0", "--no-color", "--diff-filter=ACMR"))
     elif mode == "--all":
         names = [n for n in git("ls-files").splitlines() if (ROOT / n).is_file()]   # a file deleted but not yet committed is skipped
         problems = check_paths(names, lambda p: (ROOT / p).read_text(encoding="utf-8", errors="replace"))

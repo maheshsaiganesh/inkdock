@@ -89,12 +89,30 @@ def button_boxes(landscape: bool) -> dict:
             "allow": (x1 - p - bw, y0 + p, x1 - p, y1 - p)}
 
 
-def zone(landscape: bool, snap=None) -> tuple[int, int, int, int] | None:
+def provider_boxes(landscape: bool, answered: bool = False) -> dict[str, tuple[int, int, int, int]]:
+    W = 1448 if landscape else 1072
+    y = STRIP_TOP[landscape] + (144 if answered else 2)
+    width, gap, height = 230, 14, 46
+    x = (W - (width * 2 + gap)) // 2
+    return {"claude": (x, y, x + width, y + height),
+            "codex": (x + width + gap, y, x + 2 * width + gap, y + height)}
+
+
+def provider_at(landscape: bool, tx: int, ty: int, answered: bool = False) -> str | None:
+    W, H = (1448, 1072) if landscape else (1072, 1448)
+    x, y = tx * W / 1000, ty * H / 1000
+    return next((name for name, (x0, y0, x1, y1) in provider_boxes(landscape, answered).items()
+                 if x0 <= x <= x1 and y0 <= y <= y1), None)
+
+
+def zone(landscape: bool, snap=None, include_switch: bool = False) -> tuple[int, int, int, int] | None:
     """Where a tap goes to the host instead of changing the view, per-mille of the screen: the DENY / ALLOW buttons while the shown
     session has a request, and the Other sessions rows. A tap in it that hits neither is an ordinary tap after all (the host
     answers "miss"). None: nothing to tap."""
     W, H = (1448, 1072) if landscape else (1072, 1448)
     rects = []
+    if include_switch:
+        rects += list(provider_boxes(landscape, bool(snap and snap.answered)).values())
     if snap is None or (snap.mine and snap.mine[0].buttons):
         rects += list(button_boxes(landscape).values())
     rects += [box for _, box in other_rows(snap, landscape)] if snap is not None else []
@@ -211,7 +229,8 @@ def _reading_parts(snap, f):
         return req.title + (f"   (+{more} more)" if more else ""), parts
     if f and f.shown_state == "your_turn" and (f.reply or f.message):
         paras = f.reply or [f.message]
-        return ("Claude asked" if f.message.rstrip().endswith("?") else "Claude's reply"), [(p, False) for p in paras]
+        who = "Codex" if getattr(f, "provider", "") == "codex" else "Claude"
+        return (f"{who} asked" if f.message.rstrip().endswith("?") else f"{who}'s reply"), [(p, False) for p in paras]
     return None
 
 
@@ -299,7 +318,8 @@ def _since(ctx: Ctx, ts: float) -> str:
 # ---- sections ------------------------------------------------------------------------------------------------------------
 def _header(d, ctx: Ctx, snap, W: int, landscape: bool) -> None:
     f = snap.focus
-    name = (f.project if f and f.project else "Claude")
+    provider = "Codex" if f and getattr(f, "provider", "") == "codex" else "Claude"
+    name = (f.project if f and f.project else provider)
     meta = [m for m in ((f.host, f.app, pretty(f.model)) if f else ()) if m]
     label, filled = _status(snap)
     clock = fmt_time(ctx.now, ctx.h24)
@@ -488,6 +508,13 @@ def _this_task(d, ctx: Ctx, box, f):
     """The files Claude changed for the current task (lines added / removed) and the last test run."""
     x0, y0, x1, y1 = box
     _title(d, box, "This task")
+    if getattr(f, "provider", "") == "codex":
+        actions = f.task_tools if f and f.prompt_at else (f.tools if f else 0)
+        d.text((x0 + PAD, y0 + 112), f"Codex recorded {actions} actions in this task.",
+               font=font(28), fill=BLACK, anchor="lt")
+        d.text((x0 + PAD, y0 + 160), "File changes are not available here.",
+               font=font(24), fill=SOFT, anchor="lt")
+        return
     files = sorted((f.task_files if f else {}).items(), key=lambda kv: -(kv[1][0] + kv[1][1]))
     add = sum(v[0] for _, v in files)
     rem = sum(v[1] for _, v in files)
@@ -542,19 +569,22 @@ def _others(d, box, snap):
 
 
 # ---- the view ------------------------------------------------------------------------------------------------------------
-def _layout(d, snap, landscape: bool) -> dict:
+def _layout(d, snap, landscape: bool, task_switch: bool | None = None) -> dict:
     """Where everything above the bottom area goes. Shared by the renderer and the tap mapping (other_rows), so a tap is
     always matched against the picture's own geometry."""
     W, H = (1448, 1072) if landscape else (1072, 1448)
     f = snap.focus
     top = (STRIP_TOP[landscape] + 144) if snap.answered else (STRIP_TOP[landscape] if landscape else 150)
+    if (task_switch if task_switch is not None else getattr(snap, "task_switch", False)):
+        top += 58
     mine = snap.mine
     compact = bool(mine or snap.answered)
     label, title, statuses = _step(f)
     reading = _reading_parts(snap, f)
     if f and f.shown_state == "your_turn" and f.message:
-        # the reading panel holds Claude's whole message: the headline names the task it was working on instead
-        label = "CLAUDE ASKED" if f.message.rstrip().endswith("?") else "CLAUDE FINISHED"
+        # the reading panel holds the whole reply: the headline names the task it was working on instead
+        who = "CODEX" if getattr(f, "provider", "") == "codex" else "CLAUDE"
+        label = f"{who} ASKED" if f.message.rstrip().endswith("?") else f"{who} FINISHED"
         compact = compact or bool(reading)
     big = font(54 if landscape else 48, "medium") if not compact else font(38, "medium")
     lines = _wrap(d, title, big, W - 2 * M, 2 if compact or landscape else 3)
@@ -601,13 +631,15 @@ def claude(ctx: Ctx) -> Image.Image:
     img, d = new_canvas(W, H)
     snap = ctx.claude
     if snap is None or (snap.focus is None and not snap.pending):
-        d.text((W // 2, H // 2 - 20), "No Claude session on this computer", font=font(44, "light"), fill=SOFT, anchor="mm")
-        d.text((W // 2, H // 2 + 36), "This view appears while Claude Code is working", font=font(26), fill=MID, anchor="mm")
+        d.text((W // 2, H // 2 - 20), "No active coding task", font=font(44, "light"), fill=SOFT, anchor="mm")
+        d.text((W // 2, H // 2 + 36), "This view appears while Claude or Codex is active", font=font(26), fill=MID, anchor="mm")
         return img
     f = snap.focus
+    if ctx.task_switch:
+        _provider_switch(d, landscape, ctx.task_provider, bool(snap.answered))
     _header(d, ctx, snap, W, landscape)
     _strip(d, ctx, snap, W, landscape)
-    L = _layout(d, snap, landscape)
+    L = _layout(d, snap, landscape, ctx.task_switch)
     top, reading, boxes, b0 = L["top"], L["reading"], L["boxes"], L["b0"]
     d.text((M, top + 14), L["label"], font=font(26, "medium"), fill=DARK, anchor="lm")
     if f and f.tests and (not f.prompt_at or float(f.tests.get("at", 0) or 0) >= f.prompt_at):
@@ -629,3 +661,8 @@ def claude(ctx: Ctx) -> Image.Image:
     else:
         _plan_usage(d, ctx, (M, b0, W - M, H - M), f)
     return img
+
+
+def _provider_switch(d, landscape: bool, selected: str, answered: bool) -> None:
+    for name, box in provider_boxes(landscape, answered).items():
+        _button(d, box, name.upper(), name == selected)

@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 os.environ["INKDOCK_CLAUDE_DIR"] = str(Path(tempfile.gettempdir()) / "inkdock-tests-no-claude-state")   # never the real .cache/claude
+os.environ["CODEX_HOME"] = str(Path(tempfile.gettempdir()) / "inkdock-tests-no-codex-state")          # never inspect real Codex sessions
 from inkdock import bundle, canvas, frames, menu, wired, smart  # noqa: E402
 from inkdock.pc_collect import Afterburner, ab_pick  # noqa: E402
 from inkdock import mac_collect, mock, modes_media, modes_perf  # noqa: E402
@@ -74,8 +75,14 @@ class KindleScript(unittest.TestCase):
         patterns = {"[[ ]]": r"(^|[\s;&|(])\[\[\s", "local": r"(^|[;&|{(]|\bdo\b|\bthen\b)\s*local\s", "process substitution": r"<\(|>\(", "${x//}": r"\$\{[^}]*//",
                     "${x:offset}": r"\$\{[A-Za-z_]\w*:(\s*[0-9]|\s+-[0-9])", "$'..'": r"\$'", "arrays": r"\b[A-Za-z_]\w*=\(", "function keyword": r"^\s*function\s",
                     "&> redirect": r"&>[^&]", "echo -e": r"\becho\s+-e\b", "source": r"^\s*source\s", "==": r"\[\s[^\]]*\s==\s"}
-        bad = []
+        bad, until = [], None
         for n, line in enumerate((ROOT / "kindle" / "inkdock" / "inkdock.sh").read_text(encoding="utf-8").splitlines(), 1):
+            if until is not None:   # inside a quoted heredoc: Lua for luajit (grab_lua, painter_lua), never read by the shell
+                until = None if line == until else until
+                continue
+            m = re.search(r"<<'(\w+)'", line)
+            if m:
+                until = m.group(1)
             code = line.split(" #")[0] if line.lstrip().startswith("#") is False else ""
             for name, rx in patterns.items():
                 if code and re.search(rx, code):
@@ -951,7 +958,18 @@ class Menu(unittest.TestCase):
             self.assertLess(int(x0), int(x1)); self.assertLess(int(y0), int(y1)); self.assertLessEqual(int(x1), 1000); self.assertLessEqual(int(y1), 1000)
         out = Path(tempfile.mkdtemp())
         files = menu.write_assets(out)
-        self.assertEqual(len(list((out / "menu").glob("*.png"))), 154)  # 136 menu screens (2 orientations x flipped or not x 17 brightness steps x airplane off/on) + 4 waiting + 4 no-signal + 8 hop screens + black/white (deep clean)
+        self.assertEqual(len(list((out / "menu").glob("*.png"))), 166)  # 136 menu screens (2 orientations x flipped or not x 17 brightness steps x airplane off/on) + 8 PC-button pieces (back / PC screen x 4) + 4 waiting + 4 no-signal + 12 hop screens (mirror there/back, wireless) + black/white (deep clean)
+        # each PC-button piece covers exactly the button in the menu picture: pasted there, only the label differs
+        for f in (out / "menu").glob("btn-*.png"):
+            m = re.fullmatch(r"btn-(back|pcscreen)\.(landscape|portrait)(-f)?\.x(\d+)\.y(\d+)\.png", f.name)
+            self.assertIsNotNone(m, f.name)
+            base = Image.open(out / "menu" / f"{m[2]}{m[3] or ''}.b0.a0.png").convert("L")
+            piece = Image.open(f).convert("L")
+            x, y = int(m[4]), int(m[5])
+            self.assertLessEqual(x + piece.width, base.width); self.assertLessEqual(y + piece.height, base.height)
+            under = base.crop((x, y, x + piece.width, y + piece.height))
+            self.assertEqual(under.getpixel((0, 0)), piece.getpixel((0, 0)))     # white margin around the button on both
+            self.assertNotEqual(list(under.getdata()), list(piece.getdata()))     # a different label
         self.assertTrue((out / "menu" / "landscape-f.b6.a1.png").exists())
         self.assertTrue((out / "menu.layout").exists())
         self.assertGreater(len(files), 140)
@@ -2435,6 +2453,20 @@ class PrivacyGuard(unittest.TestCase):
         ok = "contact you@example.com\npath C:/Users/you/OneDrive\nkindle 192.168.15.244 and 127.0.0.1\nlat 0.0 lon 0.0\n"
         self.assertEqual(pc.scan_text("t.txt", ok, []), [])
 
+    def test_added_mode_judges_only_new_lines(self):
+        import privacy_check as pc
+        old_ip, new_ip = ".".join(["10", "20", "30", "40"]), ".".join(["10", "20", "30", "41"])   # built at run time: the guard reads this file
+        old_hit, new_hit = "old " + old_ip, "new " + new_ip      # old_hit is already in the file: not re-judged
+        diff = chr(10).join(["diff --git a/README.md b/README.md", "--- a/README.md", "+++ b/README.md",
+                             "@@ -5,0 +6,2 @@", "+fine line", "+" + new_hit, "@@ -40 +41 @@", "-" + old_hit, "+" + "also fine",
+                             "diff --git a/config.toml b/config.toml", "--- /dev/null", "+++ b/config.toml", "@@ -0,0 +1 @@", "+x = 1",
+                             "diff --git a/gone.md b/gone.md", "--- a/gone.md", "+++ /dev/null", "@@ -1 +0,0 @@", "-" + old_hit])
+        self.assertEqual(pc.added_lines(diff)["README.md"], [(6, "fine line"), (7, new_hit), (41, "also fine")])
+        found = pc.check_added(diff)
+        self.assertIn("README.md:7: IP address: " + new_ip, found)
+        self.assertIn("config.toml: a file that must never be committed", found)
+        self.assertFalse(any(old_ip in f or "gone.md" in f for f in found), found)
+
     def test_never_commit_paths(self):
         import privacy_check as pc
         for p in ("secrets/token", "config.toml", "logs/server.log", "private/x.md", "a/b/server.pem", "x.key", "dist/inkdock.sh", ".env",
@@ -2808,6 +2840,62 @@ class ClaudeView(unittest.TestCase):
             sys.stdin = old
 
 
+class CodexTaskView(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.sessions = self.home / "sessions" / "2026" / "12" / "03"
+        self.sessions.mkdir(parents=True)
+        self.rollout = self.sessions / "rollout-test.jsonl"
+
+    def write(self, records):
+        self.rollout.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+    def test_reads_local_task_and_adapts_it_to_the_shared_template(self):
+        now = datetime.now(timezone.utc).isoformat()
+        self.write([
+            {"type": "session_meta", "timestamp": now, "session_id": "sid", "cwd": "/Users/you/project-name"},
+            {"type": "turn_context", "model": "gpt-test", "cwd": "/Users/you/project-name"},
+            {"type": "event_msg", "timestamp": now, "payload": {"type": "task_started"}},
+            {"type": "event_msg", "timestamp": now, "payload": {"type": "user_message", "message": "Build the screen"}},
+            {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec_command"}},
+        ])
+        from inkdock import hub
+        h = hub.Hub({"location": {"timezone": "UTC"}, "codex": {"dir": str(self.home)}})
+        self.assertEqual(h._auto_mode(), "claude")
+        self.assertIn("claude", h.carousel())
+        self.assertNotIn("codex", h.modes)
+        ctx = h._ctx("claude", True)
+        self.assertEqual(ctx.task_provider, "codex")
+        self.assertEqual(ctx.claude.focus.provider, "codex")
+        self.assertEqual(ctx.claude.focus.project, "project-name")
+        self.assertNotIn("/Users/you", repr(ctx.claude))
+        png, _refresh, mode = h.frame_response("claude", True, preview=True)
+        self.assertEqual(mode, "claude")
+        self.assertEqual(Image.open(BytesIO(png)).size, (1072, 1448))
+
+    def test_switch_selector_selects_codex_while_both_tools_are_active(self):
+        from unittest.mock import patch
+        from inkdock import codex_state, hub, mock as mock_data
+        from inkdock.modes_claude import provider_boxes
+        now = time.time()
+        codex = codex_state.Snapshot("codex-id", "project", "gpt-test", "working", now, now, "task", [], 0)
+        h = hub.Hub({"location": {"timezone": "UTC"}}, use_mock=True)
+        with patch.object(h, "_claude_snap", return_value=mock_data.claude()), \
+             patch.object(h, "_codex_snap", return_value=codex):
+            snap, _raw, provider, both, _key = h._task_display()
+            self.assertEqual(provider, "claude")
+            self.assertTrue(both)
+            self.assertTrue(snap.task_switch)
+            x0, y0, x1, y1 = provider_boxes(True)["codex"]
+            tx = ((x0 + x1) // 2) * 1000 // 1448
+            ty = ((y0 + y1) // 2) * 1000 // 1072
+            self.assertEqual(h.claude_tap(True, tx, ty), "hit")
+            self.assertEqual(h.task_provider, "codex")
+            self.assertEqual(h._task_display()[2], "codex")
+
+
 class MacSampleWarm(unittest.TestCase):
     """A tap onto Performance on a Mac must not wait for a new reading (0.35-1 s) when a recent one exists."""
 
@@ -2981,6 +3069,187 @@ class ChangedRegions(unittest.TestCase):
             self.assertEqual(get("&r=2")[0], 404)                           # only r=0 / r=1
         finally:
             httpd.shutdown(); httpd.server_close()
+
+
+
+class PresenceRest(unittest.TestCase):
+    """Nobody at the computers: the host slows the Kindle down and says so (X-InkDock-Rest); anyone coming back wakes it at once."""
+
+    def _presence(self, idle, clock, **kw):
+        from inkdock import presence
+        return presence.Presence(kw.pop("cfg", {}), host=kw.pop("host", "pc"), idle_fn=lambda: idle[0], clock=lambda: clock[0],
+                                 enabled=True, **kw)
+
+    def test_states_follow_idle_time_and_touch(self):
+        idle, clock = [0.0], [10_000.0]
+        p = self._presence(idle, clock)
+        p.sample(); self.assertEqual(p.state(), "")
+        clock[0] += 400; idle[0] = 400; p.sample()
+        self.assertEqual(p.state(), "away")
+        self.assertEqual(p.refresh_floor("away"), 300)
+        clock[0] += 2000; idle[0] = 2400; p.sample()
+        self.assertEqual(p.state(), "sleep")
+        self.assertEqual(p.refresh_floor("sleep"), 1800)
+        p.touch()                                            # a tap on the Kindle
+        self.assertEqual(p.state(), "")
+        clock[0] += 400; idle[0] = 2800; p.sample()
+        self.assertEqual(p.state(), "away")
+        p.note_active(); self.assertEqual(p.state(), "")     # a game presenting frames
+
+    def test_unknown_idle_never_rests_and_settings_are_clamped(self):
+        from inkdock import presence
+        idle, clock = [None], [10_000.0]
+        p = self._presence(idle, clock)
+        clock[0] += 99_999; p.sample()
+        self.assertEqual(p.state(), "")
+        o = presence.settings({"presence": {"away_after": 600, "sleep_after": 60, "away_refresh": 1, "sleep_refresh": 99_999,
+                                            "enabled": "yes", "bogus": 1}})
+        self.assertEqual((o["away_after"], o["sleep_after"], o["away_refresh"], o["sleep_refresh"], o["enabled"]), (600, 600, 5, 3600, True))
+        self.assertEqual(presence.parse_hid_idle('  |   "HIDIdleTime" = 2500000000\n'), 2.5)
+        self.assertIsNone(presence.parse_hid_idle("nothing here"))
+
+    def test_the_other_computer_keeps_it_awake_through_the_synced_folder(self):
+        from inkdock import presence
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            idle_mac, idle_pc, clock = [0.0], [5000.0], [100_000.0]
+            mac = self._presence(idle_mac, clock, host="mac", sync_dir=lambda: d)
+            pc = self._presence(idle_pc, clock, sync_dir=lambda: d)
+            pc.local_active = pc.touched = clock[0] - 5000
+            mac.sample()                                      # someone at the Mac: its stamp is written
+            self.assertTrue((d / "presence-mac.json").exists())
+            self.assertFalse((d / "presence-pc.json").exists())   # nobody at the PC: nothing written
+            pc.sample()
+            self.assertEqual(pc.state(), "")                  # ... and the PC's Kindle stays awake
+            (d / "presence-mac.json").write_text("garbage")
+            pc._peer_read = 0; pc.sample()
+            self.assertEqual(pc.state(), "sleep")
+            (d / "presence-mac.json").write_text(json.dumps({"active": clock[0] + 99_999}))   # from the future: ignored
+            self.assertEqual(presence.read_peer(d, "mac", clock[0]), 0.0)
+
+    def _hub(self):
+        from inkdock import hub, presence
+        h = hub.Hub({"location": {"timezone": "UTC"}}, use_mock=True)
+        idle, clock = [0.0], [time.time()]
+        h.presence = presence.Presence(h.cfg, host="pc", idle_fn=lambda: idle[0], clock=lambda: clock[0], enabled=True)
+        h.presence.start = lambda: None
+        h._media = lambda: None   # mock mode always has a track playing, which (media_counts) keeps the Kindle awake
+        return h, idle, clock
+
+    def test_hub_slows_down_and_wakes_through_the_change_watch(self):
+        h, idle, clock = self._hub()
+        _, refresh, _ = h.frame_response("weather", True)
+        self.assertEqual(h.rest_shown, "")
+        clock[0] += 4000; idle[0] = 4000; h.presence.sample()
+        _, refresh, _ = h.frame_response("weather", True)      # same view again: not a tap
+        self.assertEqual(h.rest_shown, "sleep")
+        self.assertGreaterEqual(refresh, 1800)
+        sig = h.watch_sig("weather")
+        self.assertRegex(sig, r"^r[0-9a-f]{15}$")              # a resting Kindle always gets a watch to hold
+        self.assertEqual(h.watch_sig("weather"), sig)
+        idle[0] = 0; h.presence.sample()                        # someone is back at the keyboard
+        self.assertNotEqual(h.watch_sig("weather"), sig)        # the held watch answers 204 -> the Kindle fetches now
+        _, refresh, _ = h.frame_response("weather", True)
+        self.assertEqual(h.rest_shown, "")
+        clock[0] += 4000; idle[0] = 4000; h.presence.sample()
+        h.frame_response("weather", True)
+        self.assertEqual(h.rest_shown, "sleep")
+        h.kindle_touched()                                      # u=1 from the Kindle
+        h.frame_response("weather", True)
+        self.assertEqual(h.rest_shown, "")
+
+    def test_views_someone_is_steering_never_rest(self):
+        h, idle, clock = self._hub()
+        h.frame_response("weather", True)
+        clock[0] += 4000; idle[0] = 4000; h.presence.sample()
+        self.assertEqual(h.rest_state("claude"), "")
+        self.assertEqual(h.rest_state("screen"), "")
+        self.assertEqual(h.rest_state("weather", "playing"), "")   # music playing counts (media_counts)
+        h.interactive_until = time.monotonic() + 60
+        self.assertEqual(h.rest_state("weather"), "")
+        h.interactive_until = 0
+        self.assertEqual(h.rest_state("weather"), "sleep")
+        h.frame_response("calendar", True)                       # another view than last time = a tap
+        self.assertEqual(h.rest_shown, "")
+
+    def test_the_kindles_own_carousel_step_is_no_touch(self):
+        h, idle, clock = self._hub()
+        h.frame_response("weather", True)
+        clock[0] += 4000; idle[0] = 4000; h.presence.sample()
+        h.frame_response("calendar", True, cycled=True)          # c=1: the timed carousel (or Auto after a pause), nobody tapped
+        self.assertEqual(h.rest_shown, "sleep")
+        h.frame_response("weather", True)                        # a real tap to another view still wakes it
+        self.assertEqual(h.rest_shown, "")
+
+    def test_server_sends_rest_and_takes_the_touch(self):
+        import http.client
+        from inkdock import server as srv
+
+        class P:
+            modes = ["weather"]
+            rest_shown = "away"
+            touched = 0
+
+            def frame(self, mode, landscape, flip=False):
+                return b"png-bytes", 300
+
+            def kindle_touched(self):
+                self.touched += 1
+        p = P()
+        httpd = srv.serve(p, "tok", "127.0.0.1", 0)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        port = httpd.server_address[1]
+
+        def get(q, etag=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            hd = {"Authorization": "Bearer tok"}
+            if etag:
+                hd["If-None-Match"] = etag
+            c.request("GET", "/frame.png?mode=weather&o=landscape" + q, headers=hd)
+            r = c.getresponse(); r.read()
+            return r
+        try:
+            r = get("")
+            self.assertEqual(r.getheader("X-InkDock-Rest"), "away")
+            self.assertEqual(get("", r.getheader("ETag")).getheader("X-InkDock-Rest"), "away")   # on a 304 too
+            self.assertEqual(get("&u=1").status, 200)
+            self.assertEqual(p.touched, 1)
+            self.assertEqual(get("&u=2").status, 404)
+            self.assertEqual(get("&c=1").status, 200)            # the Kindle's own view change: accepted, and no touch
+            self.assertEqual(p.touched, 1)
+            self.assertEqual(get("&c=2").status, 404)
+            p.rest_shown = "bogus"
+            self.assertIsNone(get("").getheader("X-InkDock-Rest"))
+        finally:
+            httpd.shutdown(); httpd.server_close()
+class CoverTest(unittest.TestCase):
+    """The library entry's cover: inline in the scriptlet, within the 6 header lines SH_Integration reads."""
+
+    def test_committed_cover_is_the_drawn_one_in_kindle_greys(self):
+        from inkdock import cover
+        img = Image.open(cover.COVER)
+        self.assertEqual(img.size, (600, 800))
+        self.assertLess(cover.COVER.stat().st_size, 20_000)        # small: it travels inline in a shell comment
+        self.assertEqual(Image.open(BytesIO(cover.render())).size, img.size)
+        self.assertTrue(set(img.convert("L").getdata()) <= {v * 17 for v in range(16)})
+
+    def test_library_scriptlets_carry_it(self):
+        import base64
+        with tempfile.TemporaryDirectory() as d:
+            bundle.build_auto(Path(d))
+            lines = (Path(d) / "documents" / "InkDock.sh").read_text(encoding="utf-8").splitlines()
+        icon = [i for i, line in enumerate(lines[:6]) if line.startswith("# Icon: data:image/png;base64,")]
+        self.assertEqual(len(icon), 1)
+        png = base64.b64decode(lines[icon[0]].split(",", 1)[1])
+        self.assertEqual(Image.open(BytesIO(png)).size, (600, 800))
+        self.assertEqual(lines[0], "#!/bin/sh")
+        self.assertIn("# DontUseFBInk", lines[:6])
+        self.assertIn('exec sh /mnt/us/inkdock/inkdock.sh autostart', lines)
+
+    def test_kpm_build_puts_it_in(self):
+        text = (ROOT / "scripts" / "make-kpkg.sh").read_text(encoding="utf-8")
+        self.assertIn("kindle/cover.png", text)
+        self.assertIn("# Icon: data:image/png;base64,", text)
 
 
 class KpmPackageTest(unittest.TestCase):
@@ -5391,11 +5660,11 @@ class ScreenMirrorTouch(unittest.TestCase):
         from inkdock import screen
         sc, calls = self._screen()
         sc._grab_s = 0.065
-        self.assertAlmostEqual(sc.reuse_for(), 0.65)             # 4K whole display: ~a tenth of a core
+        self.assertAlmostEqual(sc.reuse_for(), 0.39)             # 4K whole display: ~a sixth of a core, only while the mirror is open
         sc._grab_s = 0.002
-        self.assertEqual(sc.reuse_for(), screen.MIN_POLL)        # a small zoomed grab: at most every 0.4 s
+        self.assertEqual(sc.reuse_for(), screen.MIN_POLL)        # a small zoomed grab: at most every 0.25 s
         sc._grab_s = 5
-        self.assertEqual(sc.reuse_for(), 1.0)                    # never longer than [screen] poll
+        self.assertEqual(sc.reuse_for(), 0.4)                    # never longer than [screen] poll
         sc._grab_s = 0.065
         from unittest.mock import patch
         orig, n = Image.Image.reduce, [0]
@@ -5408,7 +5677,7 @@ class ScreenMirrorTouch(unittest.TestCase):
                 sc.sig()
         self.assertEqual(len(calls), 1)
         self.assertEqual(n[0], 1)                                # was: a 4K reduce on every look (every 0.25 s per watcher)
-        self.assertEqual(screen.settings({})["min_interval"], 1.0)
+        self.assertEqual(screen.settings({})["min_interval"], 0.3)
 
     def test_hub_passes_gestures_and_keeps_one_cached_frame_per_change(self):
         from inkdock import hub
@@ -5568,3 +5837,442 @@ class KindleModels(unittest.TestCase):
             conf = (Path(td) / "inkdock" / "away.conf").read_text(encoding="utf-8")
         self.assertIn("PANEL_W=600", conf)
         self.assertEqual(tuple(canvas.PANEL), (600, 800))   # (tearDown puts the default back)
+
+
+class PerformanceSource(unittest.TestCase):
+    """Performance from either computer: the source rule, the peer answers, the PC reading the Mac's calendar directly."""
+
+    def test_picker_follows_games_then_recent_input_with_hysteresis(self):
+        from inkdock.activity import Activity as A, SourcePicker
+        p = SourcePicker(switch_after=20)
+        self.assertEqual(p.choose("pc", 0, A("mac", 1), A("pc", 500)), ("pc", ""))            # a fixed choice is obeyed
+        self.assertEqual(p.choose("pc", 0, A("mac", 1), None), ("mac", "PC ASLEEP"))          # ... unless that computer is away
+        self.assertEqual(p.choose("mac", 0, A("mac", 1), None), ("mac", ""))
+        p = SourcePicker(switch_after=20)
+        self.assertEqual(p.choose("auto", 0, A("pc", 300), A("mac", 2)), ("mac", "AUTO"))      # first look: no waiting
+        self.assertEqual(p.choose("auto", 5, A("pc", 300, True), A("mac", 2)), ("mac", "AUTO"))   # a PC game beats newer Mac input...
+        self.assertEqual(p.choose("auto", 24, A("pc", 300, True), A("mac", 2)), ("mac", "AUTO"))
+        self.assertEqual(p.choose("auto", 25, A("pc", 300, True), A("mac", 2)), ("pc", "AUTO"))   # ...once it has led for 20 s
+        self.assertEqual(p.choose("auto", 30, A("pc", 300), A("mac", 2)), ("pc", "AUTO"))      # the Mac leads from 30 s
+        self.assertEqual(p.choose("auto", 40, A("pc", 1), A("mac", 2)), ("pc", "AUTO"))        # a glance back at the PC resets that
+        self.assertEqual(p.choose("auto", 55, A("pc", 300), A("mac", 2)), ("pc", "AUTO"))
+        self.assertEqual(p.choose("auto", 74, A("pc", 300), A("mac", 2)), ("pc", "AUTO"))
+        self.assertEqual(p.choose("auto", 75, A("pc", 300), A("mac", 2)), ("mac", "AUTO"))
+        self.assertEqual(p.choose("auto", 80, A("pc", 300), None), ("pc", "AUTO · MAC ASLEEP"))
+        self.assertEqual(SourcePicker().choose("auto", 0, A("pc", None), A("mac", 999))[0], "mac")   # unknown idle never wins
+
+    def _payloads(self):
+        import dataclasses
+        s, hist, fs = mock.pc_sample()
+        pc = {"host": "pc", "activity": {"host": "pc", "idle_s": 1.0, "game": False},
+              "pc": {"sample": dataclasses.asdict(s), "hist": {k: list(v) for k, v in hist.items()}, "frames": dataclasses.asdict(fs),
+                     "hint": "", "fps_idle": False, "top_procs": [["Game", 40.0, 2_000_000_000]]}}
+        mac = {"host": "mac", "activity": {"host": "mac", "idle_s": 1.0, "game": False}, "mac": dataclasses.asdict(mock.mac_sample())}
+        return json.loads(json.dumps(pc)), json.loads(json.dumps(mac))   # exactly what crosses the wire
+
+    def test_the_other_computers_reading_renders_with_its_own_layout(self):
+        from inkdock import hub
+        pc, mac = self._payloads()
+        h = hub.Hub({"location": {"timezone": "UTC"}}, use_mock=True, host="mac")
+        for payload, want_mac in ((pc, False), (mac, True)):
+            for land in (True, False):
+                ctx = h._remote_perf_ctx(payload, land, h._now(), "AUTO")
+                self.assertIsNotNone(ctx)
+                self.assertEqual(ctx.mac is not None, want_mac)
+                self.assertEqual(ctx.source_label, "AUTO")
+                png = canvas.finish(modes_perf.performance(ctx))
+                self.assertEqual(Image.open(BytesIO(png)).size, (1072, 1448))
+        h._remote_perf_ctx(pc, True, h._now(), "AUTO")          # the PC is presenting frames: its stats repaint at the busy pace here too
+        h.mock = False
+        try:
+            self.assertEqual(h._refresh_for("performance"), h.perf_active)
+        finally:
+            h.mock = True
+        self.assertIsNone(h._remote_perf_ctx({"pc": {"sample": {"t": 1}}}, True, h._now(), ""))   # an older peer's reading: ignored
+
+    def test_choice_uses_the_peer_reading_and_the_setting(self):
+        from inkdock import hub, activity as act
+        pc, _ = self._payloads()
+
+        class FakePeer:
+            enabled = True
+            def sample(self, fresh): return pc
+        h = hub.Hub({"location": {"timezone": "UTC"}}, use_mock=True, host="mac")
+        h.peer = FakePeer()
+        h._mac = (time.monotonic(), mock.mac_sample())
+        real = act.idle_seconds
+        act.idle_seconds = lambda: 300.0      # this Mac untouched for 5 min; the PC used a second ago
+        try:
+            h.mock = False
+            self.assertEqual(h._perf_choice(), ("pc", "AUTO", pc))
+            h.picker = act.SourcePicker()
+            h.cfg["performance"] = {"source": "mac"}
+            self.assertEqual(h._perf_choice(), ("mac", "", None))
+        finally:
+            h.mock = True
+            act.idle_seconds = real
+        self.assertTrue(h._perf_sources_available)
+        from inkdock import modes_common
+        self.assertEqual(h.hotspot("performance", True), ",".join(str(v) for v in modes_common.performance_source_zone(True)))
+        h.cfg["performance"] = {"source": "auto"}
+        self.assertEqual(h.perf_source(), "auto")
+        FakePeer.enabled = False
+        self.assertIsNone(h.hotspot("performance", True))   # no other computer: no tap zone, the corner is an ordinary tap
+
+    def test_kindle_override_is_temporary_and_only_offered_with_both_sources(self):
+        from inkdock import hub, activity as act, modes_common
+        pc, _ = self._payloads()
+        pc["activity"]["idle_s"] = 300.0
+
+        class FakePeer:
+            enabled = True
+            def sample(self, fresh): return pc
+
+        h = hub.Hub({"location": {"timezone": "UTC"}, "performance": {"source": "auto"}}, use_mock=True, host="mac")
+        h.peer = FakePeer()
+        h._mac = (time.monotonic(), mock.mac_sample())
+        real = act.idle_seconds
+        act.idle_seconds = lambda: 1.0
+        try:
+            h.mock = False
+            self.assertEqual(h._perf_choice()[0], "mac")                # Auto follows the Mac's newer input
+            self.assertTrue(h._perf_sources_available)
+            pc_box, mac_box, _ = modes_common.performance_source_boxes(True)
+            tx = ((pc_box[0] + pc_box[2]) // 2) * 1000 // 1448
+            ty = ((pc_box[1] + pc_box[3]) // 2) * 1000 // 1072
+            self.assertEqual(h.performance_source_tap(True, tx, ty), "hit")
+            self.assertEqual(h._perf_choice()[0], "pc")                   # the tap overrides Auto immediately
+            self.assertEqual(h.perf_source(), "auto")                      # it does not persist the override
+            source, left = h._perf_override_state()
+            self.assertEqual(source, "pc")
+            self.assertGreater(left, 0)
+            h._perf_override = ("pc", time.monotonic() - 1)
+            self.assertEqual(h._perf_override_state(), ("", 0))
+            h.picker = act.SourcePicker()
+            self.assertEqual(h._perf_choice()[0], "mac")                   # Auto resumes when the timer expires
+            FakePeer.enabled = False
+            self.assertIsNone(h.hotspot("performance", True))
+            self.assertEqual(h.performance_source_tap(True, tx, ty), "miss")
+        finally:
+            h.mock = True
+            act.idle_seconds = real
+
+    def test_performance_selector_buttons_are_equal_and_stay_above_widgets(self):
+        from inkdock import modes_common
+        for landscape, (w, h) in ((True, (1448, 1072)), (False, (1072, 1448))):
+            pc, mac, _ = modes_common.performance_source_boxes(landscape)
+            self.assertEqual(pc[2] - pc[0], mac[2] - mac[0])
+            self.assertLessEqual(pc[3], 32)
+            self.assertLess(pc[3], 36)       # widgets begin at the 36 px panel margin
+            zone = modes_common.performance_source_zone(landscape)
+            self.assertLess(zone[0], zone[2])
+            self.assertEqual(modes_common.performance_source_at(landscape, ((pc[0] + pc[2]) // 2) * 1000 // w,
+                                                                    ((pc[1] + pc[3]) // 2) * 1000 // h), "pc")
+            self.assertEqual(modes_common.performance_source_at(landscape, ((mac[0] + mac[2]) // 2) * 1000 // w,
+                                                                    ((mac[1] + mac[3]) // 2) * 1000 // h), "mac")
+
+    def test_performance_selector_renders_in_both_orientations(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        s, hist, fs = mock.pc_sample()
+        now = datetime(2026, 12, 3, 15, 0, tzinfo=ZoneInfo("UTC"))
+        cfg = {"units": {}, "location": {"timezone": "UTC"}, "calendar": {}}
+        for landscape in (True, False):
+            ctx = Ctx(cfg, now, landscape, s, hist, fs, "", mock.weather(now.date()), None,
+                      perf_sources_available=True, perf_source="mac", perf_override_seconds=1200)
+            frame = canvas.finish(modes_perf.performance(ctx))
+            self.assertEqual(Image.open(BytesIO(frame)).size, (1072, 1448))
+
+    def test_peer_answers_are_fixed_and_need_the_peer_token(self):
+        import http.client
+        from inkdock import server as srv
+
+        class P(ServerRobustness._P):
+            def __init__(self): self.source, self.override, self.noted = None, None, 0
+            def peer_sample(self): return {"v": 1, "host": "pc", "activity": {"host": "pc", "idle_s": 3, "game": False}}
+            def peer_calendar(self): return None
+            def note_peer(self): self.noted += 1
+            def set_perf_source(self, source, relay=True): self.source = (source, relay)
+            def set_perf_override(self, source, seconds, relay=True): self.override = (source, seconds, relay)
+        p = P()
+        httpd = srv.serve(p, "kindle-token", "127.0.0.1", 0, peer_token="p" * 40)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            def post(token, body):
+                c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+                c.request("POST", "/peer-command", json.dumps(body).encode(), {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+                r = c.getresponse()
+                return r.status, r.getheader("Content-Type"), r.read()
+            self.assertEqual(post("kindle-token", {"v": 1, "op": "sample"})[0], 404)       # the Kindle's token never reads the peer path
+            st, ct, body = post("p" * 40, {"v": 1, "op": "sample"})
+            self.assertEqual((st, ct, json.loads(body)["host"], p.noted), (200, "application/json", "pc", 1))
+            self.assertEqual(post("p" * 40, {"v": 1, "op": "sample", "x": 1})[0], 404)     # nothing extra in the request
+            self.assertEqual(post("p" * 40, {"v": 1, "op": "calendar"})[0], 404)           # a PC has no calendar to give
+            self.assertEqual(post("p" * 40, {"v": 1, "op": "source", "source": "mac"})[0], 204)
+            self.assertEqual(p.source, ("mac", False))                                      # applied without echoing it back
+            self.assertEqual(post("p" * 40, {"v": 1, "op": "source-temp", "source": "pc", "seconds": 1200})[0], 204)
+            self.assertEqual(p.override, ("pc", 1200, False))
+            self.assertEqual(post("p" * 40, {"v": 1, "op": "source-temp", "source": "pc", "seconds": True})[0], 404)
+            self.assertEqual(post("p" * 40, {"v": 1, "op": "source", "source": "both"})[0], 404)
+            self.assertEqual(post("p" * 40, ["not", "an", "object"])[0], 404)
+        finally:
+            httpd.shutdown(); httpd.server_close()
+
+    def _raw(self, now):
+        return {"generated": now, "access": {"events": True, "reminders": True},
+                "events": [{"title": "Standup", "start": now + 3600, "end": now + 5400, "all_day": False, "calendar": "Work"},
+                           {"title": "Hidden", "start": now + 3600, "end": now + 5400, "all_day": False, "calendar": "Private"},
+                           {"title": "Far away", "start": now + 200 * 86400, "end": now + 200 * 86400 + 60, "all_day": False, "calendar": "Work"}],
+                "reminders": [{"title": "Buy milk", "list": "Home"}]}
+
+    def test_pc_reads_the_macs_calendar_directly_and_falls_back(self):
+        from inkdock import hub
+        now = time.time()
+        answers = [self._raw(now)]
+
+        class FakePeer:
+            enabled = True
+            def ask(self, op, timeout=4.0): return answers[0] if op == "calendar" else None
+        h = hub.Hub({"location": {"timezone": "UTC"}, "calendar": {"source": "none", "exclude": ["Private"]}}, use_mock=True, host="pc")
+        h.peer = FakePeer()
+        h.mock = False
+        try:
+            self.assertEqual(h._cal_source(), "peer")
+            h._fetch_cal()
+            self.assertEqual(([e.title for e in h.cal.events], [r.title for r in h.cal.reminders]), (["Standup"], ["Buy milk"]))
+            self.assertEqual(h._ttl("cal"), hub.PEER_CAL_TTL)
+            answers[0] = None                        # the Mac went to sleep
+            h._fetch_cal()
+            self.assertIn("not answering", h.cal_err)
+            self.assertEqual([e.title for e in h.cal.events], ["Standup"])   # the last good calendar stays up
+            self.assertEqual(h._ttl("cal"), hub.SOURCE_TTL["cal"])
+        finally:
+            h.mock = True
+
+    @unittest.skipUnless(sys.platform == "darwin", "the Mac side answers from its EventKit cache")
+    def test_mac_answers_from_its_live_cache_without_waiting(self):
+        from inkdock import calendar_src as c
+        calls = []
+        real = c._fetch_eventkit_raw
+        c._fetch_eventkit_raw = lambda start, end: calls.append(1) or {"events": [], "reminders": []}
+        try:
+            now = time.time()
+            c._write_json(c._live_cache_path(), {**self._raw(now), "window": [0, 1]})
+            got = c.peer_raw({"location": {"timezone": "UTC"}})
+            self.assertEqual((sorted(got), calls), (["access", "events", "generated", "reminders"], []))   # fresh: no EventKit read
+            c._write_json(c._live_cache_path(), {**self._raw(now - c.PEER_MAX_AGE - 5), "window": [0, 1]})
+            self.assertIsNone(c.peer_raw({"location": {"timezone": "UTC"}}))   # too old to offer: the PC reads the synced file
+            for _ in range(50):
+                if calls and not c._peer_busy:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(calls, [1])                                         # ...and one background re-read was started
+        finally:
+            c._fetch_eventkit_raw = real
+
+    def test_panel_setting_is_validated(self):
+        from inkdock import gui
+        self.assertTrue(gui._valid("performance.source", "pc"))
+        self.assertFalse(gui._valid("performance.source", "both"))
+
+
+class MirrorStream(unittest.TestCase):
+    """The screen mirror's live stream (inkdock/stream.py, /stream) and the Kindle's painter that reads it (inkdock.sh painter_lua)."""
+
+    class P:
+        """A host whose 'display' is a picture we change by hand."""
+        modes = ["screen"]
+
+        def __init__(self, size=(64, 48)):
+            self.img = Image.new("L", size, 255)
+            self.n = 0
+            self.effective = "screen"
+            self.screen = types.SimpleNamespace(opts={"settle": 0.6})
+            self.touched = 0
+
+        def change(self, box, grey):
+            self.img = self.img.copy()
+            self.img.paste(grey, box)
+            self.n += 1
+
+        def watch_sig(self, mode):
+            return f"s{self.n}"
+
+        def frame_response(self, mode, landscape, flip=False):
+            buf = BytesIO(); self.img.save(buf, format="PNG")
+            return buf.getvalue(), 10, self.effective
+
+        def stream_ok(self):
+            return True
+
+        def touch_request(self):
+            self.touched += 1
+
+    @staticmethod
+    def parse(data):
+        import struct, zlib
+        out, i = [], 0
+        while i < len(data):
+            assert data[i:i + 2] == b"ID"
+            kind, wave = data[i + 2:i + 3].decode(), data[i + 3]
+            x, y, w, h, n = struct.unpack(">HHHHI", data[i + 4:i + 16])
+            pay = data[i + 16:i + 16 + n]
+            if kind == "Z":
+                pay = zlib.decompress(pay)
+            out.append((kind, wave, (x, y, w, h), pay))
+            i += 16 + n
+        return out
+
+    def stream(self, p, base=None, compress=True):
+        from inkdock import stream
+        clock = [100.0]
+        st = stream.MirrorStream(p, True, False, base, compress=compress, clock=lambda: clock[0])
+        return st, clock
+
+    def test_whole_picture_first_then_fast_black_and_white_then_settled_greys(self):
+        from inkdock import stream
+        p = self.P()
+        st, clock = self.stream(p)
+        first = self.parse(st.begin())
+        self.assertEqual([m[0] for m in first], ["G", "Z", "E"])
+        self.assertEqual(first[0][2], (0, 0, 64, 48))
+        self.assertEqual((first[1][1], first[1][2]), (stream.WAVE_SETTLE, (0, 0, 64, 48)))   # nothing to compare with: all of it, cleanly
+        self.assertEqual(st.step(), b"")                                   # nothing changed, nothing sent
+        p.change((40, 8, 60, 20), 136)                                     # a mid grey appears
+        clock[0] += 0.1
+        fast = self.parse(st.step())
+        self.assertEqual({m[0] for m in fast}, {"Z"})
+        self.assertTrue(all(m[1] == stream.WAVE_FAST for m in fast))
+        self.assertTrue(set(b"".join(m[3] for m in fast)) <= {0, 255})    # DU can only show black and white: the grey is dithered
+        self.assertIn(0, b"".join(m[3] for m in fast))
+        clock[0] += 0.3
+        self.assertEqual(st.step(), b"")                                   # still settling
+        clock[0] += 0.4
+        settle = self.parse(st.step())
+        self.assertEqual([m[0] for m in settle][-1], "E")
+        rects = [m for m in settle if m[0] == "Z"]
+        self.assertTrue(rects and all(m[1] == stream.WAVE_SETTLE for m in rects))
+        self.assertIn(136, b"".join(m[3] for m in rects))                 # the real grey once it is still
+        self.assertEqual(settle[-1][3].decode(), stream.etag_of(p.frame_response("screen", True)[0]))
+
+    def test_known_picture_sends_only_the_difference_and_a_flash_clears_ghosting(self):
+        from inkdock import stream
+        p = self.P()
+        base = p.frame_response("screen", True)[0]
+        p.change((0, 0, 8, 8), 0)
+        st, clock = self.stream(p, base)
+        first = self.parse(st.begin())
+        self.assertEqual([m[0] for m in first], ["G", "Z"])                # the Kindle already shows `base`: only the change, fast
+        self.assertEqual(first[1][1], stream.WAVE_FAST)
+        waves = []
+        for i in range(12):                                                # big changes, each allowed to settle
+            p.change((0, 0, 64, 48), 0 if i % 2 else 255)
+            clock[0] += 0.1; st.step()
+            clock[0] += 1.0
+            waves += [m[1] for m in self.parse(st.step()) if m[0] == "Z"]
+        self.assertIn(stream.WAVE_FLASH, waves)                            # ~two screens of changes: one whole-screen flash
+
+    def test_ends_when_the_host_shows_another_view_and_keeps_the_host_awake(self):
+        from inkdock import stream
+        p = self.P()
+        st, clock = self.stream(p)
+        st.begin()
+        clock[0] += stream.KEEPALIVE + 0.1
+        self.assertEqual(self.parse(st.step())[0][0], "K")
+        self.assertEqual(p.touched, 1)                                     # the idle exit sees a Kindle using this host
+        p.effective = "claude"; p.change((0, 0, 4, 4), 0)
+        last = self.parse(st.step())
+        self.assertEqual((last[0][0], last[0][3], st.done), ("Q", b"view", True))
+        st2, clock2 = self.stream(self.P())
+        st2.begin(); clock2[0] += stream.MAX_AGE
+        self.assertEqual(self.parse(st2.step())[0][3], b"age")
+
+    def test_server_streams_with_the_token_only(self):
+        import http.client
+        from inkdock import server as srv
+        p = self.P()
+        httpd = srv.serve(p, "tok", "127.0.0.1", 0)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        port = httpd.server_address[1]
+
+        def get(q, token="tok", method="GET"):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request(method, "/stream" + q, headers={"Authorization": "Bearer " + token})
+            r = c.getresponse()
+            return r, c
+        try:
+            self.assertEqual(get("?o=landscape", token="bad")[0].status, 404)
+            for bad in ("?o=sideways", "?o=landscape&f=2", "?o=landscape&z=9"):
+                self.assertEqual(get(bad)[0].status, 404, bad)
+            self.assertEqual(get("?o=landscape", method="HEAD")[0].status, 404)
+            p.stream_ok = lambda: False
+            self.assertEqual(get("?o=landscape")[0].status, 404)            # [screen] stream = false (or the mirror off)
+            p.stream_ok = lambda: True
+            r, c = get("?o=landscape&f=0&z=0")
+            self.assertEqual(r.status, 200)
+            head = r.read(16)
+            self.assertEqual(head[:3], b"IDG")
+            c.close()
+        finally:
+            httpd.shutdown(); httpd.server_close()
+
+    def test_hub_offers_the_stream_only_with_the_mirror_on(self):
+        from inkdock import hub
+        self.assertFalse(hub.Hub({"location": {"timezone": "UTC"}, "screen": {"enabled": False}}, use_mock=True).stream_ok())
+        h = hub.Hub({"location": {"timezone": "UTC"}, "screen": {"enabled": True}}, use_mock=True)
+        self.assertTrue(h.stream_ok())
+        self.assertFalse(hub.Hub({"location": {"timezone": "UTC"}, "screen": {"enabled": True, "stream": False}}, use_mock=True).stream_ok())
+        h.last_req = (1.0, "screen", "screen", True, False)
+        h.touch_request()
+        self.assertGreater(h.last_req[0], time.time() - 5)
+        self.assertEqual(h.last_req[1:], ("screen", "screen", True, False))
+
+    @unittest.skipUnless(shutil.which("luajit"), "luajit not installed (the Kindle uses KOReader's)")
+    def test_the_kindle_painter_paints_exactly_what_the_host_streamed(self):
+        """The REAL painter from inkdock.sh (dry mode: a file stands in for /dev/fb0, refreshes are listed instead of made)."""
+        from inkdock import stream
+        p = self.P(size=(64, 48))
+        st, clock = self.stream(p)
+        data = st.begin()
+        for box, grey in (((4, 4, 20, 12), 0), ((30, 30, 50, 40), 119)):
+            p.change(box, grey)
+            clock[0] += 0.1; data += st.step()
+        clock[0] += 1.0; data += st.step()                                 # settle
+        data += stream.message(b"Q", payload=b"age")
+        with tempfile.TemporaryDirectory() as td:
+            lua = Path(td) / "painter.lua"
+            lua.write_text(subprocess.run(["sh", "-c", f". '{ROOT}/kindle/inkdock/inkdock.sh'; painter_lua"], env={**os.environ, "INKDOCK_LIB": "1"},
+                                          capture_output=True, text=True, check=True).stdout)
+            fb, etag, stats = Path(td) / "fb", Path(td) / "etag", Path(td) / "stats"
+            env = {**os.environ, "INKDOCK_PAINTER_DRY": str(fb), "INKDOCK_PAINTER_GEOM": "64 48 80"}
+            probe = subprocess.run(["luajit", str(lua), "probe"], env=env, capture_output=True, text=True)
+            self.assertEqual(probe.returncode, 0)
+            self.assertIn("zlib yes", probe.stdout)
+            r = subprocess.run(["luajit", str(lua), "run", str(os.getpid()), str(etag), str(stats), "du", "gl16"], input=data, env=env,
+                               capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            raw = fb.read_bytes()
+            self.assertEqual(len(raw), 80 * 48)
+            shown = Image.frombytes("L", (64, 48), b"".join(raw[y * 80:y * 80 + 64] for y in range(48)))
+            self.assertEqual(shown.tobytes(), p.img.tobytes())             # stride respected; the settled greys are what stays
+            self.assertEqual(etag.read_text(), stream.etag_of(p.frame_response("screen", True)[0]))
+            self.assertRegex(stats.read_text(), r"^updates=\d+ fast=\d+ settle=\d+ flash=0 kb=\d+ secs=\d+ paint_ms=\d+ link_kbps=\d+ end=age$")
+            log = (Path(str(fb) + ".log")).read_text().splitlines()
+            self.assertEqual(log[0], "update 0 0 64 48 wf=5 full=0")      # the first whole picture: GL16, no flash
+            self.assertTrue(any(line.endswith("wf=1 full=0") for line in log))   # DU while it changed
+            bad = subprocess.run(["luajit", str(lua), "run", str(os.getpid()), str(etag), str(stats), "du", "gl16"],
+                                 input=stream.message(b"G", 0, (0, 0, 100, 100)), env=env, capture_output=True)
+            self.assertEqual(bad.returncode, 6)                            # frames of another size: refused, the Kindle falls back
+            junk = subprocess.run(["luajit", str(lua), "run", str(os.getpid()), str(etag), str(stats), "du", "gl16"],
+                                  input=data[:16] + stream.message(b"R", 1, (60, 40, 10, 10), b"x" * 100), env=env, capture_output=True)
+            self.assertEqual(junk.returncode, 8)                           # a rectangle outside the screen: refused, nothing written
+
+
+class ServerLog(unittest.TestCase):
+    def test_lines_carry_the_time(self):
+        from contextlib import redirect_stderr
+        from inkdock import log
+        buf = __import__("io").StringIO()
+        with redirect_stderr(buf):
+            log.log("hello")
+        self.assertRegex(buf.getvalue(), r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d hello\n$")
