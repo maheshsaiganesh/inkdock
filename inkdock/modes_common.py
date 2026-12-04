@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sys
 
-from .canvas import BLACK, DARK, LIGHT, MID, dotted_line, fit, font, tw
+from .canvas import BLACK, DARK, LIGHT, MID, dotted_line, fit, font, tw, RULE
 from .modes import Ctx, LANDSCAPE, M, PORTRAIT, fmt_time
 
 
@@ -118,7 +118,7 @@ def hhmm(s: str | None, h24: bool) -> str:
 def section(d, x, y, w, title, right: str = "") -> int:
     d.text((x, y), title, font=font(22, "medium"), fill=MID)
     end = x + w - (tw(d, right, font(20)) + 14 if right else 0)
-    dotted_line(d, (x + tw(d, title, font(22, "medium")) + 16, y + 15), (end, y + 15), fill=LIGHT)
+    dotted_line(d, (x + tw(d, title, font(22, "medium")) + 16, y + 15), (end, y + 15), fill=RULE)
     if right:
         d.text((x + w, y + 14), right, font=font(20), fill=DARK, anchor="rm")
     return y + 44

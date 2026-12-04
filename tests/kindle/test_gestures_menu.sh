@@ -1288,6 +1288,21 @@ check "mirror: a tap is still a tap (zoom / edge taps)" "$GESTURE [$GQ]" "tap []
 check "mirror: the top-centre swipe down still opens the menu" "$GESTURE" "swipe"
 SCREEN_ON=0; "$PY" "$HERE/mkevents.py" $M/g.bin landscape drag 500 500 560 500 3; wait_gesture 3
 check "outside the mirror a short drag is a tap, as before" "$GESTURE [$GQ]" "tap []"
+s_mode="$SERVER_MODE"; SERVER_MODE=claude
+"$PY" "$HERE/mkevents.py" $M/g.bin landscape drag 500 800 510 500 4; wait_gesture 3
+check "AI-agent view: a vertical drag up scrolls the section it started on (start point, travel)" "$GESTURE $GQ $(( SCROLL_X / 10 )),$(( SCROLL_Y / 10 ))" "scroll m0_-300 50,79"
+"$PY" "$HERE/mkevents.py" $M/g.bin landscape drag 500 500 500 590 3; wait_gesture 3
+check "... a drag down scrolls back" "$GESTURE $GQ" "scroll m0_90"
+"$PY" "$HERE/mkevents.py" $M/g.bin landscape drag 500 500 500 530 3; wait_gesture 3
+check "... a drift under SCROLL_MIN is still a tap" "$GESTURE [$GQ]" "tap []"
+"$PY" "$HERE/mkevents.py" $M/g.bin landscape drag 300 500 700 540 4; wait_gesture 3
+check "... a sideways drag is no scroll" "$GESTURE" "none"
+"$PY" "$HERE/mkevents.py" $M/g.bin landscape drag 500 40 500 500 4; wait_gesture 3
+check "... and the top-centre swipe down still opens the menu" "$GESTURE" "swipe"
+SERVER_MODE=weather; "$PY" "$HERE/mkevents.py" $M/g.bin landscape drag 500 800 510 500 4; wait_gesture 3
+check "other views: the same drag is ignored, as before" "$GESTURE [$GQ]" "none []"
+check "the scroll goes to the host with its start point and travel" "$(grep -c 'TAP_QS="&tx=$SCROLL_X&ty=$SCROLL_Y&g=$GQ"' $P/kindle/inkdock/inkdock.sh)" 1
+SERVER_MODE="$s_mode"
 FIFO=$M/g.fifo; rm -f $FIFO; mkfifo $FIFO; TOUCH=$FIFO; SCREEN_ON=1
 "$PY" "$HERE/mkevents.py" $M/gl.bin landscape land 400 500; "$PY" "$HERE/mkevents.py" $M/gm.bin landscape move 600 500; "$PY" "$HERE/mkevents.py" $M/gu.bin landscape lift
 ( cat $M/gl.bin; sleep 0.5; cat $M/gm.bin; sleep 3.5; cat $M/gu.bin ) > $FIFO & wait_gesture 8; wait

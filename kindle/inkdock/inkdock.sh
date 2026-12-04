@@ -442,7 +442,7 @@ auto_pause_resume() {
     return 0
 }
 
-INKDOCK_VERSION="20261203.5"   # bump when this script changes: sent as the User-Agent (inkdock/<version>) so the host's panel can show which script the Kindle runs
+INKDOCK_VERSION="20261203.6"   # bump when this script changes: sent as the User-Agent (inkdock/<version>) so the host's panel can show which script the Kindle runs
 # ---- fetch -------------------------------------------------------------------
 PNG_MAGIC="89 50 4e 47 0d 0a 1a 0a"
 SERVER_REFRESH=""
@@ -2065,6 +2065,8 @@ nav_tap() {  # step to the previous/next view per $SIDE (what an ordinary tap do
 GESTURE=none; TAP_CS=""; GQ=""
 MOVE_MIN=40      # raw panel px a finger must travel (in the mirror) before it is a drag, not a tap or a hold
 PINCH_MIN=12     # % the fingers' distance must change before two fingers are a pinch, not the two-finger hold
+SCROLL_MIN=60    # per-mille a mostly vertical drag must travel on the AI-agent view (Claude / Codex) to scroll its task or reply
+SCROLL_X=""; SCROLL_Y=""   # where that drag started (per-mille of the viewer's screen): the host scrolls the section under it
 IN_MENU=0
 g_moved() {  # 0 if, in the mirror, the fingers moved enough to be a drag or a pinch (and so never a hold)
     # (never in the Control Center: there a finger that drifted a little is still a tap on a button)
@@ -2078,8 +2080,9 @@ g_moved() {  # 0 if, in the mirror, the fingers moved enough to be a drag or a p
     gm_x=$(( LX - TX )); gm_y=$(( LY - TY ))
     [ $(( gm_x * gm_x + gm_y * gm_y )) -gt $(( MOVE_MIN * MOVE_MIN )) ]
 }
-wait_gesture() {  # $1 seconds -> GESTURE = none|tap|swipe|rotate|mirror|exit|pinch|pan;  TX/TY = where the finger landed, LX/LY = where it was last
-    # (pinch / pan only in the screen mirror; GQ then holds the host's query value: p<ratio %>_<x>_<y> or m<dx>_<dy>, per-mille)
+wait_gesture() {  # $1 seconds -> GESTURE = none|tap|swipe|rotate|mirror|exit|pinch|pan|scroll;  TX/TY = where the finger landed, LX/LY = where it was last
+    # (pinch / pan only in the screen mirror; GQ then holds the host's query value: p<ratio %>_<x>_<y> or m<dx>_<dy>, per-mille;
+    #  scroll only on the AI-agent view: GQ = m0_<dy>, SCROLL_X/Y = where the drag started)
     GESTURE=none; TX=""; TY=""; LX=""; LY=""; TAP_CS=""; g_act=..........; g_fm=0; g_two=0; GQ=""
     g_x0=-; g_y0=-; g_x1=-; g_y1=-; g_d0=0; g_d1=0; g_mx=0; g_my=0; g_mov=0
     if [ ! -e "$TOUCH" ]; then sleep "$1"; return 0; fi
@@ -2146,6 +2149,9 @@ wait_gesture() {  # $1 seconds -> GESTURE = none|tap|swipe|rotate|mirror|exit|pi
             g_dy=$(( VY - g_sy )); [ "$g_dy" -lt 0 ] && g_dy=$(( -g_dy ))
             if [ "$g_dy" -ge "$SWIPE_MIN" ] && [ "$g_dy" -ge $(( g_dx * 2 )) ] \
                && [ "$g_sx" -ge 350 ] && [ "$g_sx" -le 650 ] && [ "$g_sy" -le 180 ] && [ "$VY" -gt "$g_sy" ]; then GESTURE=swipe
+            elif [ "$SERVER_MODE" = claude ] && [ "$SCREEN_ON" != 1 ] && [ "$IN_MENU" != 1 ] && [ "$g_dy" -ge "$SCROLL_MIN" ] \
+                 && [ "$g_dy" -ge $(( g_dx * 2 )) ]; then   # a vertical drag on the AI-agent view: scroll the task or the reply under it
+                GESTURE=scroll; SCROLL_X="$g_sx"; SCROLL_Y="$g_sy"; GQ="m0_$(( VY - g_sy ))"
             elif [ "$g_dx" -ge "$SWIPE_MIN" ] || [ "$g_dy" -ge "$SWIPE_MIN" ]; then GESTURE=none   # other long drags are ignored
             fi
         fi
@@ -2496,6 +2502,10 @@ run_loop() {
                         nav_tap; break ;;
                 rotate) if [ "$orient" = landscape ]; then orient=portrait; else orient=landscape; fi
                         echo "$orient" > "$STATE/$PROFILE.orient"; force_full=1; log "rotate -> $orient"; break ;;
+                scroll) # the host moves that section's text with the finger (a drag that missed both sections changes nothing)
+                        TAP_QS="&tx=$SCROLL_X&ty=$SCROLL_Y&g=$GQ"; NAV_FETCH=1
+                        TAP_T0="$TAP_CS"; cs_now; TAP_REC_CS="$CS"; TAP_PRE_CS=""; TAP_FETCH_CS=""
+                        log "claude: scroll $GQ from $SCROLL_X,$SCROLL_Y"; break ;;
                 pinch|pan)   # only the mirror makes these: the host zooms / moves, and the next picture shows it (no flash: quicker)
                         [ "$SCREEN_ON" = 1 ] && [ -n "$GQ" ] || continue
                         TAP_QS="&g=$GQ"; NAV_FETCH=1

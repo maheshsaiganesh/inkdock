@@ -40,6 +40,7 @@ class Ctx:
     claude: object | None = None   # inkdock.claude_state.Snapshot for the Claude view
     task_provider: str = "claude" # selected source in the shared Claude / Codex task view
     task_switch: bool = False     # show the provider selector when both have active sessions
+    task_scroll: dict | None = None   # Claude view: {"title": lines, "reading": px} each too-long section is scrolled (a vertical drag)
     screen: object | None = None   # inkdock.screen.Screen for the screen-mirror view
     source_label: str = ""   # Performance: after "PC STATS" / "MAC STATS", e.g. "AUTO" or "MAC ASLEEP" (inkdock/activity.py)
     perf_sources_available: bool = False   # both PC and Mac have fresh Performance readings: show the temporary source selector

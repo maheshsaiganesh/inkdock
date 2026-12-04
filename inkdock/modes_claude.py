@@ -18,7 +18,7 @@ from functools import lru_cache
 import psutil
 from PIL import Image, ImageFont
 
-from .canvas import BLACK, DARK, LIGHT, MID, PALE, WHITE, brackets, dotted_rrect, fit, font, hbar, new_canvas, tw
+from .canvas import BLACK, DARK, LIGHT, MID, PALE, WHITE, brackets, dotted_rrect, fit, font, hbar, new_canvas, tw, RULE, BORDER
 from .modes import GAP, M, Ctx, fmt_time
 
 PAD = 24     # inside every panel
@@ -116,6 +116,7 @@ def zone(landscape: bool, snap=None, include_switch: bool = False) -> tuple[int,
     if snap is None or (snap.mine and snap.mine[0].buttons):
         rects += list(button_boxes(landscape).values())
     rects += [box for _, box in other_rows(snap, landscape)] if snap is not None else []
+    rects += list(scroll_boxes(snap, landscape).values()) if snap is not None else []
     if not rects:
         return None
     x0 = max(0, min(v[0] for v in rects) - 10)
@@ -194,30 +195,86 @@ def _wrap_all(d, text: str, f, max_w: int) -> list[str]:
     return lines
 
 
-def _reading(d, box, title, parts) -> None:
-    """The reading panel: `parts` = [(text, mono)], each wrapped in full; the font steps down until it all fits, then the end is cut."""
+SCROLL_SIZE = 26   # the reading panel's text size once it needs scrolling (never smaller: it is read, not skimmed)
+BAR_W = 8          # the scroll bar at the right edge of a section that scrolls
+
+
+def reading_lines(d, box, parts) -> tuple[list[tuple], int, int]:
+    """The reading panel's text as one column: ([(line, font, fill, y)], content height, window height), y from the column's top.
+    `parts` = [(text, mono)], each wrapped in full. The font steps down (30 .. 24) until everything fits the window; text that is still
+    too long is laid out at SCROLL_SIZE and scrolls (a vertical drag on the Kindle) instead of being cut."""
+    x0, y0, x1, y1 = box
+    top, bottom = y0 + 80, y1 - PAD + 4
+    view = bottom - top
+
+    def plan(size, w):
+        fonts = [(mono(size - 2) if m else font(size)) for _, m in parts]
+        pitch, gap = int(size * 1.36), int(size * 0.6)
+        return fonts, pitch, gap, [_wrap_all(d, t, f, w) for (t, _), f in zip(parts, fonts)]
+
+    w = x1 - x0 - 2 * PAD
+    for size in (30, 28, 26, 24):
+        fonts, pitch, gap, wrapped = plan(size, w)
+        if sum(len(ls) for ls in wrapped) * pitch + gap * (len(parts) - 1) <= view:
+            break
+    else:
+        fonts, pitch, gap, wrapped = plan(SCROLL_SIZE, w - BAR_W - 12)   # room for the scroll bar
+    out, y = [], 0
+    for i, (ls, f) in enumerate(zip(wrapped, fonts)):
+        fill = BLACK if parts[i][1] or i == 0 or not parts[0][1] else DARK
+        if i:
+            y += gap
+        for ln in ls:
+            out.append((ln, f, fill, y))
+            y += pitch
+    return out, y, view
+
+
+def _scroll_bar(d, x, y0, y1, offset: int, content: int, view: int) -> None:
+    """A thin track with a black thumb: how much there is, and which part is showing."""
+    d.rounded_rectangle([x, y0, x + BAR_W, y1], radius=BAR_W // 2, outline=BORDER, width=2)
+    h = y1 - y0
+    th = max(40, h * view // max(1, content))
+    ty = y0 + (h - th) * offset // max(1, content - view)
+    d.rounded_rectangle([x, ty, x + BAR_W, ty + th], radius=BAR_W // 2, fill=BLACK)
+
+
+def _line_starts(lines, content: int, view: int) -> list[int]:
+    """The positions the reading panel can scroll to: each line's top, up to the one after which the rest fits the window."""
+    if content <= view:
+        return [0]
+    starts = []
+    for _ln, _f, _fill, y in lines:
+        starts.append(y)
+        if content - y <= view:
+            break
+    return starts
+
+
+def reading_max(d, box, parts) -> int:
+    """How far the reading panel scrolls (px; 0 = it fits). Always the top of a line, so the window starts with a whole one."""
+    lines, content, view = reading_lines(d, box, parts)
+    return _line_starts(lines, content, view)[-1]
+
+
+def _reading(d, box, title, parts, offset: int = 0) -> None:
+    """The reading panel, scrolled `offset` px down its text (clamped). Only whole lines are drawn inside the window."""
     x0, y0, x1, y1 = box
     dotted_rrect(d, box)
     _title(d, box, title)
-    top, bottom, w = y0 + 80, y1 - PAD + 4, x1 - x0 - 2 * PAD
-    for size in (30, 28, 26, 24, 22):
-        fonts = [(mono(size - 2) if m else font(size)) for _, m in parts]
-        pitch, gap = int(size * 1.36), int(size * 0.6)
-        wrapped = [_wrap_all(d, t, f, w) for (t, _), f in zip(parts, fonts)]
-        need = sum(len(ls) for ls in wrapped) * pitch + gap * (len(parts) - 1)
-        if top + need <= bottom:
-            break
-    y, room = top, max(1, (bottom - top) // pitch)
-    used = 0
-    for i, (ls, f) in enumerate(zip(wrapped, fonts)):
-        fill = BLACK if parts[i][1] or i == 0 or not parts[0][1] else DARK
-        for ln in ls:
-            if used == room - 1 and (ls.index(ln) < len(ls) - 1 or i < len(wrapped) - 1) and used + 1 < sum(len(x) for x in wrapped):
-                d.text((x0 + PAD, y), fit(d, ln + " \u2026", f, w), font=f, fill=fill, anchor="lt")
-                return
-            d.text((x0 + PAD, y), ln, font=f, fill=fill, anchor="lt")
-            y += pitch; used += 1
-        y += gap
+    lines, content, view = reading_lines(d, box, parts)
+    top = y0 + 80
+    if content <= view:
+        for ln, f, fill, y in lines:
+            d.text((x0 + PAD, top + y), ln, font=f, fill=fill, anchor="lt")
+        return
+    starts = _line_starts(lines, content, view)
+    offset = next((y for y in starts if y >= offset), starts[-1])   # snapped to a line's top
+    for ln, f, fill, y in lines:
+        yy = y - offset
+        if yy >= 0 and yy + f.size * 1.2 <= view:
+            d.text((x0 + PAD, top + yy), ln, font=f, fill=fill, anchor="lt")
+    _scroll_bar(d, x1 - PAD - BAR_W + 6, top, top + view, offset, starts[-1] + view, view)
 
 
 def _reading_parts(snap, f):
@@ -397,7 +454,7 @@ def _steps_bar(d, x0, x1, y, statuses):
         elif st == "in_progress":
             d.rounded_rectangle(box, radius=10, outline=BLACK, width=4)
         else:
-            d.rounded_rectangle(box, radius=10, outline=LIGHT, width=3)
+            d.rounded_rectangle(box, radius=10, outline=RULE, width=3)
 
 
 def _tile(d, box, title, value, unit="", sub="", corners=False):
@@ -569,7 +626,7 @@ def _others(d, box, snap):
 
 
 # ---- the view ------------------------------------------------------------------------------------------------------------
-def _layout(d, snap, landscape: bool, task_switch: bool | None = None) -> dict:
+def _layout(d, snap, landscape: bool, task_switch: bool | None = None, title_line: int = 0) -> dict:
     """Where everything above the bottom area goes. Shared by the renderer and the tap mapping (other_rows), so a tap is
     always matched against the picture's own geometry."""
     W, H = (1448, 1072) if landscape else (1072, 1448)
@@ -587,8 +644,14 @@ def _layout(d, snap, landscape: bool, task_switch: bool | None = None) -> dict:
         label = f"{who} ASKED" if f.message.rstrip().endswith("?") else f"{who} FINISHED"
         compact = compact or bool(reading)
     big = font(54 if landscape else 48, "medium") if not compact else font(38, "medium")
-    lines = _wrap(d, title, big, W - 2 * M, 2 if compact or landscape else 3)
-    y = top + 44 + len(lines) * int(big.size * 1.24)
+    per = 2 if compact or landscape else 3
+    every = _wrap_all(d, title, big, W - 2 * M) or [""]
+    if len(every) > per:   # too long: the headline scrolls (a vertical drag); wrapped narrower to leave room for the scroll bar
+        every = _wrap_all(d, title, big, W - 2 * M - BAR_W - 16)
+    title_max = max(0, len(every) - per)
+    first = max(0, min(title_line, title_max))
+    lines = every[first:first + per]
+    y = top + 44 + (per if title_max else len(lines)) * int(big.size * 1.24)
     t0 = y + 14 + (30 if statuses else 0) + 36
     if landscape:
         th = 240 if not compact else 236
@@ -602,20 +665,65 @@ def _layout(d, snap, landscape: bool, task_switch: bool | None = None) -> dict:
         boxes = [(M, t0, M + cw, t0 + th), (M + cw + GAP, t0, W - M, t0 + th), (M, t0 + th + GAP, W - M, t0 + 2 * th + GAP)]
         b0 = t0 + 2 * th + 2 * GAP
     return dict(W=W, H=H, top=top, label=label, title=title, statuses=statuses, reading=reading, big=big, lines=lines,
-                y=y, boxes=boxes, b0=b0)
+                y=y, boxes=boxes, b0=b0, title_lines=every, title_per=per, title_max=title_max, title_first=first,
+                title_box=(M, top, W - M, y))
 
 
 _MEASURE = None
 
 
-def other_rows(snap, landscape: bool) -> list:
-    """[(sid, (x0, y0, x1, y1))] of the Other sessions rows on the picture for `snap`: tapping one shows that session."""
+def _measure():
     global _MEASURE
-    if snap is None or (snap.focus is None and not snap.pending) or not snap.others:
-        return []
     if _MEASURE is None:
         _MEASURE = new_canvas(8, 8)[1]
-    x0, y0, x1, y1 = _layout(_MEASURE, snap, landscape)["boxes"][2]
+    return _MEASURE
+
+
+def scroll_boxes(snap, landscape: bool, task_switch: bool | None = None) -> dict:
+    """{"title" | "reading": box} of the sections whose text does not fit: a vertical drag that starts in one scrolls it."""
+    if snap is None or (snap.focus is None and not snap.pending):
+        return {}
+    d = _measure()
+    L = _layout(d, snap, landscape, task_switch)
+    out = {}
+    if L["title_max"]:
+        out["title"] = L["title_box"]
+    if L["reading"]:
+        box = _reading_box(snap, landscape, L)
+        if reading_max(d, box, L["reading"][1]):
+            out["reading"] = box
+    return out
+
+
+def _reading_box(snap, landscape: bool, L: dict) -> tuple[int, int, int, int]:
+    end = (_bar_box(landscape)[1] - GAP) if snap.mine else L["H"] - M
+    return M, L["b0"], L["W"] - M, end
+
+
+def scroll_at(snap, landscape: bool, tx: int, ty: int, task_switch: bool | None = None) -> str | None:
+    """The scrolling section under (tx, ty) per-mille, where a drag started."""
+    W, H = (1448, 1072) if landscape else (1072, 1448)
+    x, y = tx * W / 1000, ty * H / 1000
+    return next((name for name, (x0, y0, x1, y1) in scroll_boxes(snap, landscape, task_switch).items()
+                 if x0 <= x <= x1 and y0 <= y <= y1), None)
+
+
+def scroll_limits(snap, landscape: bool, task_switch: bool | None = None) -> dict:
+    """{"title": lines, "reading": px} the most each section scrolls, and the headline's line height (title_step) to turn a drag
+    into lines."""
+    if snap is None or (snap.focus is None and not snap.pending):
+        return {"title": 0, "reading": 0, "title_step": 1}
+    d = _measure()
+    L = _layout(d, snap, landscape, task_switch)
+    r = reading_max(d, _reading_box(snap, landscape, L), L["reading"][1]) if L["reading"] else 0
+    return {"title": L["title_max"], "reading": r, "title_step": int(L["big"].size * 1.24)}
+
+
+def other_rows(snap, landscape: bool) -> list:
+    """[(sid, (x0, y0, x1, y1))] of the Other sessions rows on the picture for `snap`: tapping one shows that session."""
+    if snap is None or (snap.focus is None and not snap.pending) or not snap.others:
+        return []
+    x0, y0, x1, y1 = _layout(_measure(), snap, landscape)["boxes"][2]
     rows, y = [], y0 + 98
     for o in snap.others:
         if y > y1 - 34:
@@ -639,23 +747,27 @@ def claude(ctx: Ctx) -> Image.Image:
         _provider_switch(d, landscape, ctx.task_provider, bool(snap.answered))
     _header(d, ctx, snap, W, landscape)
     _strip(d, ctx, snap, W, landscape)
-    L = _layout(d, snap, landscape, ctx.task_switch)
+    scroll = ctx.task_scroll or {}
+    L = _layout(d, snap, landscape, ctx.task_switch, scroll.get("title", 0))
     top, reading, boxes, b0 = L["top"], L["reading"], L["boxes"], L["b0"]
     d.text((M, top + 14), L["label"], font=font(26, "medium"), fill=DARK, anchor="lm")
+    xr = W - M
     if f and f.tests and (not f.prompt_at or float(f.tests.get("at", 0) or 0) >= f.prompt_at):
-        _tag(d, W - M, top + 14, "tests passed" if f.tests.get("ok") else "tests failed", filled=not f.tests.get("ok"))
+        _tag(d, xr, top + 14, "tests passed" if f.tests.get("ok") else "tests failed", filled=not f.tests.get("ok"))
     y = top + 44
     for ln in L["lines"]:
         d.text((M, y), ln, font=L["big"], fill=BLACK, anchor="lt")
         y += int(L["big"].size * 1.24)
+    if L["title_max"]:   # the headline scrolls: its bar, one step per line
+        n, per = len(L["title_lines"]), L["title_per"]
+        _scroll_bar(d, W - M - BAR_W, top + 44, top + 44 + per * int(L["big"].size * 1.24) - 8, L["title_first"], n, per)
     _steps_bar(d, M, W - M, y + 14, L["statuses"])
     _memory(d, boxes[0])
     _working_for(d, ctx, boxes[1], f)
     _others(d, boxes[2], snap)
     mine = snap.mine
     if reading:
-        end = (_bar_box(landscape)[1] - GAP) if mine else H - M
-        _reading(d, (M, b0, W - M, end), *reading)
+        _reading(d, _reading_box(snap, landscape, L), *reading, offset=scroll.get("reading", 0))
         if mine:
             _action_bar(d, ctx, snap, landscape)
     else:
