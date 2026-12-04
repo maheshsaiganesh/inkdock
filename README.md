@@ -118,7 +118,9 @@ Windows media session. Auto mode switches here while music plays.
 
 Brightness in 17 steps, airplane mode, refresh, rotate, Flip 180°, USB drive (to copy files) and exit, all on the Kindle.
 The PC button follows the link: **PC screen** while the PC is answering, **Back to dashboard** while its screen is mirrored, and
-**Reconnect PC** when the PC is not found.
+**Reconnect PC** when the PC is not found. With a PC and a Mac, the **PC / Mac** row picks the computer the Kindle gets its pictures
+(and its Claude / Codex view) from: the one showing is filled, the other says *tap to switch* when it answers and *not found · tap to
+retry* when it does not.
 
 <img src="docs/media/control-center.gif" width="820" alt="Swiping down opens the Control Center; tapping + raises the brightness; airplane mode turns on; the menu closes">
 </details>

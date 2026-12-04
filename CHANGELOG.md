@@ -22,6 +22,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `scripts/make_panel_screenshots.py` renders the control panel screenshots with a connected (synthetic) Kindle.
 - The Claude / Codex view scrolls: a long task, reply or request is no longer cut off; drag up or down on it on the Kindle (script
   20261203.6), with a scroll bar beside it. Replies keep up to 6000 characters, commands 2000 and plans 3000.
+- Control Center: a **PC / Mac** row picks the computer the Kindle gets its pictures from (Kindle script 20261203.7 and the rebuilt
+  menu pictures). Each says *showing*, *tap to switch* (it answers) or *not found · tap to retry*; the choice is kept, Tailscale asks
+  that computer first, and from the other computer's cable it continues over Tailscale. The computers tell the Kindle which of them
+  answer (`X-InkDock-Computers`, from a `ping` on the peer path every 45 s while the Kindle is asking).
 - Control panel: a Resting section (on/off, when, music), the live screen-mirror switch, resting state and the other computer in
   "On the Kindle"; the Claude settings became "AI agents" (Claude Code, Codex). The Mac app gets Edit (copy / paste) and View > Reload.
 

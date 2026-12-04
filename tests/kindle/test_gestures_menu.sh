@@ -309,7 +309,7 @@ check "450 lines logged: the file stays bounded (<= 310)" "$([ $(wc -l < $LOG) -
 
 echo "== menu hit-testing (button centres from the real layout file, mapped back to raw panel coordinates)"
 mkmenu
-check "layout + 166 pictures installed (136 menu + 8 PC-button pieces + 4 waiting + 4 no-signal + 12 hop + black/white for the deep clean) + the checksum file" "$(ls $M/base/menu | wc -l | tr -d " ") $([ -f $M/base/menu.layout ] && echo layout) $([ -s $M/base/menu.sum ] && echo sum)" "166 layout sum"
+check "layout + 198 pictures installed (136 menu + 8 PC-button + 24 PC/Mac pieces + 4 waiting + 4 no-signal + 20 hop + black/white for the deep clean) + the checksum file" "$(ls $M/base/menu | wc -l | tr -d " ") $([ -f $M/base/menu.layout ] && echo layout) $([ -s $M/base/menu.sum ] && echo sum)" "198 layout sum"
 hit() { orient=$1; TOUCH=$M/touch.bin; "$PY" "$HERE/mkevents.py" "$TOUCH" "$orient" tap "$2" "$3"; wait_gesture 4; menu_hit; }
 for o in landscape portrait; do
   while read -r name x0 y0 x1 y1; do
@@ -1218,7 +1218,46 @@ TS_HOST_CUR="$TN.2"; TS_MAC_HOST=""; : > $M/curl.args; fetch_frame screen landsc
 check "mirror: a Mac that answers first is passed over for the PC in the same cycle" "$? $(grep -c . $M/curl.args) $TS_HOST_CUR $TS_MAC_HOST $SERVER_HOST $(ls $CACHE/hdr.mac $CACHE/next.mac 2>/dev/null | wc -l | tr -d ' ')" "0 2 $TN.1 $TN.2 pc 0"
 SCREEN_ON=0; TS_HOST_CUR="$TN.2"; : > $M/curl.args; fetch_frame weather landscape
 check "no mirror: the Mac's pictures are taken as before" "$? $(grep -c . $M/curl.args) $TS_HOST_CUR" "0 1 $TN.2"
-NAV_FETCH=0; SERVER_HOST=""; TS_MAC_HOST=""; TS_HOST_CUR=""; rm -f $M/pc.up
+echo "== the computer chosen in the Control Center, over Tailscale"
+touch $M/pc.up; PREFER_HOST=mac; TS_HOST_CUR="$TN.1"; TS_MAC_HOST=""; TS_PC_HOST=""; : > $M/curl.args; fetch_frame weather landscape
+check "Mac chosen, the PC answers first: passed over for the Mac in the same cycle, both learnt" "$? $(grep -c . $M/curl.args) $TS_HOST_CUR $SERVER_HOST $TS_PC_HOST $TS_MAC_HOST" "0 2 $TN.2 mac $TN.1 $TN.2"
+: > $M/curl.args; TS_PRIMARY_NEXT=0; fetch_frame weather landscape
+check "... and next time the Mac is asked first and kept (no recheck of the PC: the Mac is the one to come back to)" "$? $(grep -c . $M/curl.args) $(head -1 $M/curl.args | grep -c "$TN.2:8443") $TS_HOST_CUR" "0 1 1 $TN.2"
+PREFER_HOST=pc; : > $M/curl.args; fetch_frame weather landscape
+check "PC chosen: the PC first" "$? $(head -1 $M/curl.args | grep -c "$TN.1:8443") $TS_HOST_CUR $SERVER_HOST" "0 1 $TN.1 pc"
+rm -f $M/pc.up; : > $M/curl.args; fetch_frame weather landscape
+check "PC chosen but silent: the Mac's picture is shown rather than nothing" "$? $TS_HOST_CUR $SERVER_HOST" "0 $TN.2 mac"
+PREFER_HOST=""; NAV_FETCH=0; SERVER_HOST=""; TS_MAC_HOST=""; TS_PC_HOST=""; TS_HOST_CUR=""; rm -f $M/pc.up
+printf 'HTTP/1.0 200 OK\r\nX-InkDock-Host: mac\r\nX-InkDock-Computers: pc=1 mac=1\r\n\r\n' > "$CACHE/hdr"; parse_response_headers
+check "X-InkDock-Computers is read" "$SERVER_COMPUTERS" "pc=1 mac=1"
+printf 'HTTP/1.0 200 OK\r\nX-InkDock-Computers: pc=1; rm -rf /\r\n\r\n' > "$CACHE/hdr"; parse_response_headers
+check "... and anything else in it is dropped" "[$SERVER_COMPUTERS]" "[]"
+
+echo "== the Control Center's computer row"
+s_ld="$LOCAL_DIR"; s_fn="$fail_n"; s_link="$LINK"; s_prof="$PROFILE"
+LOCAL_DIR=""; fail_n=0; SERVER_HOST=mac; SERVER_COMPUTERS="pc=1 mac=1"
+check "both answer, on the Mac: Mac showing, PC switch" "$(use_btn_state mac) $(use_btn_state pc)" "showing switch"
+SERVER_COMPUTERS="pc=0 mac=1"; check "the PC does not answer: PC retry" "$(use_btn_state pc)" "retry"
+SERVER_COMPUTERS=""; check "an older host that does not say: retry (tapping still tries)" "$(use_btn_state pc)" "retry"
+fail_n=3; SERVER_COMPUTERS="pc=1 mac=1"; check "no pictures at the moment: both retry" "$(use_btn_state mac) $(use_btn_state pc)" "retry retry"
+fail_n=0; LOCAL_DIR=inbox; check "the Mac's pushed pictures: Mac showing, PC retry" "$(use_btn_state mac) $(use_btn_state pc)" "showing retry"
+LOCAL_DIR=""; orient=landscape; FSFX=""; MENU_XY=1; : > $M/calls.log; use_btn_paint
+check "both states are painted as pieces at their places" "$(grep -c 'eips -g .*/menu/use-mac-showing.landscape.x[0-9]*.y[0-9]*.png -x [0-9]* -y [0-9]*' $M/calls.log) $(grep -c 'use-pc-switch.landscape.x' $M/calls.log)" "1 1"
+MENU_XY=0; : > $M/calls.log; use_btn_paint; check "no eips -x/-y: nothing painted (the picture's 'tap to use' stays, and tapping still works)" "$(grep -c use- $M/calls.log)" 0
+MENU_XY=""
+# tapping: on the Mac's cable, the PC -> a hop to the wireless profile, the PC first; the choice is remembered
+LINK=usb; PROFILE=wired; SERVER_HOST=mac; HOP_NOW=0; HANDOFF_TO=""; WIRELESS_PROFILE=tailnet; : > $M/base/tailnet.conf
+use_computer pc; rc=$?
+check "on the Mac's cable, PC: the loop ends with a hop to Tailscale, the PC first, remembered" "$rc $HOP_NOW $HANDOFF_TO $HOP_KIND $(cat $STATE/prefer.host)" "1 1 tailnet to-pc pc"
+HOP_NOW=0; HANDOFF_TO=""; use_computer mac; check "the computer already on the cable: nothing to switch" "$? $HOP_NOW" "0 0"
+LINK=tailnet; SERVER_HOST=pc; TS_HOST_CUR="$TN.1"; use_computer mac
+check "over Tailscale: carry on, ask the Mac next (the current address is let go)" "$? $HOP_NOW [$TS_HOST_CUR] $PREFER_HOST" "0 0 [] mac"
+LOCAL_DIR=inbox; LINK=usb; rm -f $STATE/reconnect.req; use_computer pc
+check "pushed pictures, PC: the auto watcher looks for the PC (cable, then Tailscale)" "$? $(cat $STATE/reconnect.req)" "1 $PROFILE"
+echo "" > $STATE/prefer.host; prefer_load; check "an empty or odd choice means none" "[$PREFER_HOST]" "[]"
+echo pc > $STATE/prefer.host; prefer_load; check "the choice is read back at the start of a loop" "$PREFER_HOST" pc
+rm -f $STATE/prefer.host $STATE/reconnect.req $M/base/tailnet.conf; PREFER_HOST=""; HOP_NOW=0; HANDOFF_TO=""; SERVER_HOST=""; SERVER_COMPUTERS=""; TS_HOST_CUR=""
+LOCAL_DIR="$s_ld"; fail_n="$s_fn"; LINK="$s_link"; PROFILE="$s_prof"
 
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) ts_unix=0 ;; *) ts_unix=1 ;; esac
 if [ "$ts_unix" = 0 ]; then
