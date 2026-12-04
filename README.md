@@ -221,7 +221,8 @@ The Python package is called `inkdock`, and so is the Kindle script (`inkdock.sh
 ## Roadmap
 
 - [ ] Reports from more Kindle models ([help wanted](docs/KINDLE-MODELS.md#reporting-a-model))
-- [ ] A [KPM](https://kindlemodding.org/kindle-dev/kpm/) package for the Kindle side, with on-device pairing instead of copying files
+- [x] A [KPM](https://kindlemodding.org/kindle-dev/kpm/) package for the Kindle side ([docs/KPM.md](docs/KPM.md))
+- [ ] On-device pairing instead of copying files
 - [ ] Windows: an end-to-end run of the installer and control panel on more PCs
 - [ ] More data sources (Home Assistant, GitHub notifications, ...)
 

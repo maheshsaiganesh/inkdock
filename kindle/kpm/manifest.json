@@ -1,0 +1,10 @@
+{
+  "manifest_version": 2,
+  "id": "inkdock",
+  "name": "InkDock",
+  "author": "InkDock contributors",
+  "description": "Turns the Kindle into an always-on e-ink dashboard for your PC or Mac (performance, weather, calendar). Needs the InkDock host on the computer: https://github.com/maheshsaiganesh/inkdock",
+  "version": [0, 0, 0],
+  "dependencies": [],
+  "supported_platforms": ["kindle5", "kindlepw2", "kindlehf"]
+}
