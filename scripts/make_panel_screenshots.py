@@ -61,6 +61,13 @@ def security(ip: str, gui_port: int) -> list[dict]:
 
 
 def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--cover", help="album art for the now-playing card in the preview (as make_screenshots.py)")
+    ap.add_argument("--track"); ap.add_argument("--artist"); ap.add_argument("--album")
+    args = ap.parse_args()
+    gallery.TRACK.update({k: v for k, v in (("cover", args.cover), ("title", args.track), ("artist", args.artist),
+                                             ("album", args.album)) if v})
     browser = chrome()
     token = secrets.token_urlsafe(24)   # this run's own panel token: the installed one is never read
     work = Path(tempfile.mkdtemp(prefix="inkdock-panel-"))

@@ -131,7 +131,11 @@ const get=u=>fetch(u).then(r=>r.json());
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function say(t,ms=6000){const m=$('toast');m.textContent=t;m.style.display='block';clearTimeout(say.t);say.t=setTimeout(()=>m.style.display='none',ms)}
 const ago=s=>s==null?'never':s<90?s+' s ago':Math.round(s/60)+' min ago';
-const LABEL={performance:'Performance',weather:'Weather',bus:'Bus',calendar:'Calendar',claude:'Claude / Codex',screen:'Screen mirror',month:'Month',assignments:'Assignments',agenda:'Reminders'},CAL={day:'Day',week:'Week',agenda:'Reminders',assignments:'Assignments'};
+const LABEL={auto:'Auto',performance:'Performance',weather:'Weather',bus:'Bus',calendar:'Calendar',claude:'Claude / Codex',screen:'Screen mirror',assignments:'Assignments',agenda:'Reminders',week:'Week',day:'Day'};
+/* every view name and setting value shown to people goes through here: a label, else the name with a capital letter (never a raw id) */
+const OPT={auto:'Auto',pc:'PC',mac:'Mac',fahrenheit:'Fahrenheit',celsius:'Celsius','12h':'12-hour','24h':'24-hour'};
+const lab=m=>LABEL[m]||OPT[m]||(typeof m=='string'&&m?m[0].toUpperCase()+m.slice(1):m);
+const CAL={day:'Day',week:'Week',agenda:'Reminders',assignments:'Assignments'};
 let st={},view='performance',orient='landscape',calview='day',busy=false,again=false,cfgDone=false;
 
 /* ---- tabs ---- */
@@ -141,7 +145,7 @@ $('tabs').onclick=e=>{if(e.target.dataset.t)tab(e.target.dataset.t)};
 
 /* ---- preview ---- */
 function seg(el,items,cur,fn){el.innerHTML=items.map(([k,l])=>`<button data-k="${k}" class="${k==cur?'on':''}">${l}</button>`).join('');el.onclick=e=>{if(e.target.dataset.k){fn(e.target.dataset.k)}}}
-function drawViews(){seg($('views'),(st.modes||['performance','weather','bus','calendar']).map(m=>[m,LABEL[m]||m]),view,v=>{view=v;drawViews();prev()});
+function drawViews(){seg($('views'),(st.modes||['performance','weather','bus','calendar']).map(m=>[m,lab(m)]),view,v=>{view=v;drawViews();prev()});
  const c=$('calv');c.style.display=view=='calendar'?'inline-flex':'none';seg(c,Object.entries(CAL),calview,async v=>{calview=v;await post('/api/calview',{view:v});drawViews();prev()})}
 function rot(){orient=orient=='landscape'?'portrait':'landscape';syncO();prev()}
 function syncO(){document.querySelectorAll('#orient button').forEach(b=>b.classList.toggle('on',b.dataset.o==orient));$('pv').classList.toggle('portrait',orient=='portrait')}
@@ -151,19 +155,19 @@ async function prev(){if(busy){again=true;return}busy=true;$('pn').textContent='
   const u=URL.createObjectURL(await r.blob()),old=$('pv').src;$('pv').src=u;if(old.startsWith('blob:'))URL.revokeObjectURL(old);
   $('pn').textContent=`rendered in ${(r.headers.get('X-Render-Ms')/1000).toFixed(1)} s`}catch(e){$('pn').textContent='render failed'}
  busy=false;if(again){again=false;prev()}}
-async function show(){const r=await post('/api/pin',{mode:view,minutes:+$('pmin').value});if(r.error)return say(r.error);const where=r.relay?'this host and its trusted peer':'this host';say(`Pinned ${LABEL[view]||view} on ${where} for ${$('pmin').selectedOptions[0].text}.${r.waiting?' It will appear when the Kindle next fetches.':' It should appear on the next Kindle refresh.'}`);stat()}
+async function show(){const r=await post('/api/pin',{mode:view,minutes:+$('pmin').value});if(r.error)return say(r.error);const where=r.relay?'this host and its trusted peer':'this host';say(`Pinned ${lab(view)} on ${where} for ${$('pmin').selectedOptions[0].text}.${r.waiting?' It will appear when the Kindle next fetches.':' It should appear on the next Kindle refresh.'}`);stat()}
 async function unpin(){const r=await post('/api/pin',{mode:null});say(r.error?r.error:'Back to automatic');stat()}
 
 /* ---- status ---- */
 const kv=(k,v)=>`<div class="kv"><span>${k}</span><span>${v}</span></div>`;
 async function stat(){try{st=await get('/api/status');const l=st.last_request;
- $('now').innerHTML=kv('Showing',l?`${esc(LABEL[l.showing]||l.showing)} · ${l.landscape?'landscape':'portrait'}`:'nothing yet')+kv('Last picture',l?ago(l.age_s):'never')
+ $('now').innerHTML=kv('Showing',l?`${esc(lab(l.showing))} · ${l.landscape?'landscape':'portrait'}`:'nothing yet')+kv('Last picture',l?ago(l.age_s):'never')
   +kv('Cable',st.link.up?`up · ${esc(st.link.interface)}`:'not connected')
   +(st.computers?kv('Computers',`${st.computers.this=='mac'?'Mac':'PC'} (this one) · ${st.computers.this=='mac'?'PC':'Mac'} ${st.computers[st.computers.this=='mac'?'pc':'mac']?'answers':'not found'}`):'')
   +(st.rest?kv('Resting',!st.rest.enabled?'off':st.rest.state=='sleep'?`deeply · idle ${Math.round(st.rest.idle_s/60)} min`:st.rest.state=='away'?`yes · idle ${Math.round(st.rest.idle_s/60)} min`:'no · someone is here'):'')
   +(st.peer?kv(esc(st.peer.name),st.peer.age_s==null?'not heard from yet':st.peer.age_s<90?`stats ${st.peer.age_s} s ago`:`last stats ${Math.round(st.peer.age_s/60)} min ago`):'')
   +kv('Server',`${st.server.rss_mb} MB · ${Math.round(st.server.uptime_s/60)} min up`);
- $('pinrow').innerHTML=st.pinned?`<div class="note" style="margin:12px 0 0"><span>Pinned: <b>${esc(LABEL[st.pinned.mode]||st.pinned.mode)}</b> · ${Math.ceil(st.pinned.left_s/60)} min left</span><button class="btn sm" onclick="unpin()">Release</button></div>`:'';
+ $('pinrow').innerHTML=st.pinned?`<div class="note" style="margin:12px 0 0"><span>Pinned: <b>${esc(lab(st.pinned.mode))}</b> · ${Math.ceil(st.pinned.left_s/60)} min left</span><button class="btn sm" onclick="unpin()">Release</button></div>`:'';
  const ab=st.about||{};$('about').innerHTML=kv('System',esc(ab.platform))+kv('Python',esc(ab.python))+kv('Kindle script',(st.client&&st.client.version)?`${esc(st.client.version)}${st.client.repo&&st.client.version!==st.client.repo?` · this checkout has ${esc(st.client.repo)}`:''}`:(st.last_request?'older client (sends no version)':'no Kindle seen yet'))+kv('Control panel',esc(ab.panel))+kv('Config file',`<span class="sm">${esc(ab.config)}</span>`)+kv('Server log',`<span class="sm">${esc(ab.log)}</span>`);
  const x=st.sensors||{};$('hostn').textContent=st.host=='mac'?'Mac':'PC';
  $('sens').innerHTML=kv('CPU',x.cpu_pct+' %')+kv('Memory',x.ram_pct+' %')+(x.gpu_pct!==undefined?kv('GPU',x.gpu_pct==null?'n/a':x.gpu_pct+' %')+kv('Chip temperature',x.die_c==null?'n/a':Math.round(x.die_c)+' °C')+kv('Fans',x.fans.length?x.fans.map(f=>f?f+' rpm':'off').join(' · '):'none'):'');
@@ -181,15 +185,15 @@ function sortable(el,items,onChange){el.innerHTML='';let dragEl=null;
   row.ondragover=e=>{e.preventDefault();if(!dragEl||dragEl===row)return;const r=row.getBoundingClientRect();row.parentNode.insertBefore(dragEl,e.clientY>r.top+r.height/2?row.nextSibling:row)};
   el.append(row)}
  function fire(){const rows=[...el.children];onChange(rows.map(r=>r.dataset.id),rows.filter(r=>r.querySelector('input').checked).map(r=>r.dataset.id))}}
-const NAME={auto:'Auto (smart)',...LABEL,week:'Week',day:'Day'};
+const NAME={...LABEL,auto:'Auto (smart)'};
 const CARTAG={auto:'picks for you',claude:'off: only while one works',agenda:'also in Calendar',week:'also in Calendar',day:'also in Calendar'};
 async function car(){const c=await get('/api/carousel');
- sortable($('car'),c.items.map(i=>({id:i.id,label:NAME[i.id]||i.id,on:i.enabled,tag:CARTAG[i.id]||''})),async(order,enabled)=>{
-  const r=await post('/api/carousel',{order,enabled});if(r.error){say(r.error);car()}else say('Carousel saved: '+r.active.map(m=>NAME[m]||m).join(' → '))})}
+ sortable($('car'),c.items.map(i=>({id:i.id,label:(NAME[i.id]||lab(i.id)),on:i.enabled,tag:CARTAG[i.id]||''})),async(order,enabled)=>{
+  const r=await post('/api/carousel',{order,enabled});if(r.error){say(r.error);car()}else say('Carousel saved: '+r.active.map(m=>(NAME[m]||lab(m))).join(' → '))})}
 
 /* ---- health ---- */
 async function hlth(){try{const h=await get('/api/health');
- $('pill').className='pill '+h.state;$('pt').textContent=h.summary+(h.state=='ok'&&h.showing?` · ${LABEL[h.showing]||h.showing}`:'');
+ $('pill').className='pill '+h.state;$('pt').textContent=h.summary+(h.state=='ok'&&h.showing?` · ${lab(h.showing)}`:'');
  $('fixbtn').className='btn '+(h.state=='problem'?'pri':'');
  $('health').innerHTML=h.items.map(i=>`<div class="hi"><span class="ic ${i.ok===true?'y':i.ok===false?'n':'i'}">${i.ok===true?'✓':i.ok===false?'!':'•'}</span><div class="tx"><b>${esc(i.title)}</b><span>${esc(i.detail)}</span></div>${i.fix?`<button class="btn sm" onclick="act('${i.fix}')">${esc(i.fix_label)}</button>`:''}</div>`).join('')}catch(e){$('pt').textContent='Server not reachable'}}
 async function sec(){const r=await get('/api/security');$('sec').innerHTML=r.map(c=>`<div class="hi"><span class="ic ${c.ok===true?'y':c.ok===false?'n':'i'}">${c.ok===true?'✓':c.ok===false?'!':'i'}</span><div class="tx"><b>${esc(c.name)}</b><span>${esc(c.detail)}</span></div></div>`).join('')}
@@ -215,10 +219,10 @@ async function cfg(){const c=await get('/api/config');cfgDone=true;const groups=
    const save=async v=>{const r=await post('/api/config',{key:k,value:v});if(r.error)say(r.error);else{say('Saved');if(r.restart_needed)$('restartnote').style.display='flex'}};let ctl;
    if(f.type=='bool'){ctl=document.createElement('label');ctl.className='sw';ctl.innerHTML=`<input type="checkbox" ${f.value?'checked':''}><i></i>`;ctl.firstChild.onchange=e=>save(e.target.checked)}
    else if(f.type=='multi'){ctl=document.createElement('div');ctl.style.cssText='display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end';const cur=new Set(f.value);
-    for(const o of f.options){const b=document.createElement('button');b.className='chip'+(cur.has(o)?' on':'');b.textContent=LABEL[o]||o;b.onclick=()=>{cur.has(o)?cur.delete(o):cur.add(o);b.classList.toggle('on');save([...cur])};ctl.append(b)}}
+    for(const o of f.options){const b=document.createElement('button');b.className='chip'+(cur.has(o)?' on':'');b.textContent=lab(o);b.onclick=()=>{cur.has(o)?cur.delete(o):cur.add(o);b.classList.toggle('on');save([...cur])};ctl.append(b)}}
    else if(f.type=='order'){ctl=document.createElement('div');ctl.style.cssText='min-width:210px';const cur=[...f.value,...f.options.filter(o=>!f.value.includes(o))];
-    sortable(ctl,cur.map(o=>({id:o,label:LABEL[o]||o,on:f.value.includes(o)})),(order,en)=>save(en))}
-   else if(f.type=='select'){ctl=document.createElement('select');ctl.innerHTML=f.options.map(o=>`<option ${o==f.value?'selected':''}>${o}</option>`).join('');ctl.onchange=e=>save(e.target.value)}
+    sortable(ctl,cur.map(o=>({id:o,label:lab(o),on:f.value.includes(o)})),(order,en)=>save(en))}
+   else if(f.type=='select'){ctl=document.createElement('select');ctl.innerHTML=f.options.map(o=>`<option value="${esc(o)}" ${o==f.value?'selected':''}>${esc(lab(o))}</option>`).join('');ctl.onchange=e=>save(e.target.value)}
    else if(f.type=='int'){ctl=document.createElement('span');ctl.innerHTML=`<input type="number" min="1" value="${esc(f.value)}">${f.unit?`<span class="unit">${f.unit}</span>`:''}`;ctl.firstChild.onchange=e=>save(+e.target.value)}
    else{ctl=document.createElement('input');ctl.type='text';ctl.value=Array.isArray(f.value)?f.value.join(', '):f.value;ctl.onchange=e=>save(e.target.value)}
    row.append(ctl);card.append(row)}

@@ -4,6 +4,9 @@
     python scripts/make_demos.py tour claude        # just these
     python scripts/make_demos.py --cover art.jpg --track ... --bus-config my-bus.json --bus-stops A B --bus-bounds S W N E
         (the same options as make_screenshots.py: album art, a --desktop screenshot for the mirror, and a live bus map)
+    python scripts/make_demos.py --site --out ../site/assets/video/inkdock tour canvas bus mirror
+        (a personal website's versions: captions in the first person, the tour ends on the Canvas assignments, the `canvas` clip;
+         MP4 only, written to --out)
 
 Every picture on the simulated Kindle is rendered by the real view code from made-up data (see make_screenshots.py), and every
 tap goes through the same handler a real tap reaches (calendar toggle, bus stops, Claude's buttons, the menu layout). The finger,
@@ -13,6 +16,7 @@ real e-ink panel is slower than these clips show.
 from __future__ import annotations
 
 import argparse
+import io
 import shutil
 import subprocess
 import sys
@@ -190,6 +194,8 @@ class Clip:
         self.emit()
 
     def write(self, gif_width: int = SIDE) -> None:
+        if SITE["on"]:   # a website's copy: MP4 only, into --out
+            return self._write_site()
         WORK.mkdir(parents=True, exist_ok=True)
         tmp = WORK / self.name
         shutil.rmtree(tmp, ignore_errors=True)
@@ -209,6 +215,31 @@ class Clip:
         print(f"  {mp4.relative_to(ROOT)} ({kb(mp4)}), {gif.relative_to(ROOT)} ({kb(gif)}), {len(self.frames) / FPS:.1f} s")
 
 
+    def _write_site(self) -> None:
+        WORK.mkdir(parents=True, exist_ok=True)
+        tmp = WORK / self.name
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir()
+        for i, f in enumerate(self.frames):
+            f.save(tmp / f"{i:04d}.png", compress_level=1)
+        out = SITE["out"]
+        out.mkdir(parents=True, exist_ok=True)
+        mp4 = out / f"{self.name}.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-framerate", str(FPS), "-i", str(tmp / "%04d.png"),
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "slow", "-movflags", "+faststart",
+                        str(mp4)], check=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+        print(f"  {mp4} ({mp4.stat().st_size // 1024} KB), {len(self.frames) / FPS:.1f} s")
+
+
+SITE = {"on": False, "out": ROOT / "docs" / "media"}   # --site: the personal-website variant (see the module docstring)
+
+
+def say(readme: str, site: str) -> str:
+    """A caption: the README's, or the website's first-person one."""
+    return site if SITE["on"] else readme
+
+
 # ---- the clips ---------------------------------------------------------------------------------------------------------------
 RIGHT = (880, 560)   # a tap on the right half: the next view
 
@@ -219,7 +250,14 @@ def shot(hub: Hub, mode: str, landscape: bool = True) -> Image.Image:
 
 
 def menu_shot(step: int, air: bool = False) -> Image.Image:
-    return ms.upright(menu.render(True, step, air, False), True)
+    """The Control Center as the Kindle paints it: the menu picture, then the PC / Mac states over it (on the PC, the Mac answering)."""
+    im = Image.open(io.BytesIO(menu.render(True, step, air, False))).convert("L")
+    for who, state in (("pc", "showing"), ("mac", "switch")):
+        png, x, y = menu.render_use_button(who, state, True, False)
+        im.paste(Image.open(io.BytesIO(png)).convert("L"), (x, y))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return ms.upright(buf.getvalue(), True)
 
 
 def menu_center(name: str) -> tuple[float, float]:
@@ -234,11 +272,30 @@ def clip_tour(hub: Hub) -> Clip:
     c = Clip("tour")
     c.screen = shot(hub, "performance")
     c.hold(1.6, "Live PC stats: FPS, frame pacing, temperatures")
-    c.tap(*RIGHT, shot(hub, "weather"), caption="Tap the right side for the next view", after=1.8)
+    c.tap(*RIGHT, shot(hub, "weather"), caption=say("Tap the right side for the next view", "I tap the right side for the next view"), after=1.8)
     hub.set_cal_view("week")
-    c.tap(*RIGHT, shot(hub, "calendar"), caption="Your week, with the forecast", after=1.8)
+    c.tap(*RIGHT, shot(hub, "calendar"), caption=say("Your week, with the forecast", "My week, with the forecast"), after=1.8)
     c.tap(*RIGHT, shot(hub, "bus"), caption="Live buses and arrivals", after=1.8)
-    c.tap(*RIGHT, shot(hub, "claude"), caption="What Claude Code is doing", after=1.8)
+    if SITE["on"]:
+        hub.set_cal_view("assignments")
+        c.tap(*RIGHT, shot(hub, "calendar"), caption="My CarmenCanvas assignments, soonest first", after=2.5)
+        hub.set_cal_view("week")
+    else:
+        c.tap(*RIGHT, shot(hub, "claude"), caption="What Claude Code is doing", after=1.8)
+    return c
+
+
+def clip_canvas(hub: Hub) -> Clip:
+    """(website) The Calendar tab's Canvas assignments, then the same due dates on the Day timeline."""
+    c = Clip("canvas")
+    hub.set_cal_view("week")
+    c.screen = shot(hub, "calendar")
+    c.hold(1.6, "My week of classes, with the forecast")
+    for view, (x, y), cap, after in (("assignments", (857, 52), "One tap pulls in my CarmenCanvas assignments", 3.2),
+                                     ("day", (142, 52), "Due dates land on my day timeline too", 2.6)):
+        hub.cal_tap(True, x, y)
+        c.tap(x, y, shot(hub, "calendar"), caption=cap, after=after)
+    hub.set_cal_view("week")
     return c
 
 
@@ -253,7 +310,7 @@ def clip_control_center(hub: Hub) -> Clip:
         c.glow = min(1.0, c.glow + 0.33)
         c.tap(*menu_center("bright_plus"), menu_shot(step), caption="Brightness, in 17 steps", after=0.5)
     c.hold(0.6)
-    c.tap(*menu_center("airplane"), menu_shot(step, True), caption="Airplane mode, rotate, flip, USB drive, exit", after=1.2)
+    c.tap(*menu_center("airplane"), menu_shot(step, True), caption="Airplane mode, rotate, USB drive, PC or Mac", after=1.2)
     c.tap(*menu_center("close"), shot(hub, "weather"), flash=True, caption="Back to the dashboard", after=1.5)
     return c
 
@@ -390,16 +447,23 @@ def clip_performance(hub: Hub) -> Clip:
 
 
 CLIPS = {"tour": clip_tour, "performance": clip_performance, "control-center": clip_control_center, "calendar": clip_calendar, "claude": None,
-         "rotate": clip_rotate, "bus": clip_bus, "mirror": clip_mirror}
+         "rotate": clip_rotate, "bus": clip_bus, "mirror": clip_mirror, "canvas": clip_canvas}
+README_CLIPS = [n for n in CLIPS if n != "canvas"]   # (canvas is the website's)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("clips", nargs="*", help=f"which clips (default: all): {', '.join(CLIPS)}")
     ap.add_argument("--cover"); ap.add_argument("--track"); ap.add_argument("--artist"); ap.add_argument("--album")
-    ap.add_argument("--bus-config"); ap.add_argument("--bus-stops", nargs=2); ap.add_argument("--bus-bounds", nargs=4)
+    ap.add_argument("--bus-config"); ap.add_argument("--bus-stops", nargs=2); ap.add_argument("--bus-bounds", nargs=4); ap.add_argument("--bus-snapshot")
     ap.add_argument("--desktop", help="a screenshot for the screen mirror instead of the synthetic editor")
+    ap.add_argument("--site", action="store_true", help="the personal-website variant: first-person captions, MP4 only, into --out")
+    ap.add_argument("--out", help="with --site: the folder for the MP4s")
     args = ap.parse_args()
+    if args.site:
+        if not args.out:
+            raise SystemExit("--site needs --out <folder>")
+        SITE.update(on=True, out=Path(args.out).expanduser().resolve())
     if not shutil.which("ffmpeg"):
         raise SystemExit("ffmpeg is needed (macOS: brew install ffmpeg; Windows: winget install ffmpeg)")
     bad = [n for n in args.clips if n not in CLIPS]
@@ -419,7 +483,7 @@ def main() -> int:
         hub = Hub(cfg, use_mock=True, host="pc")
         if live:
             hub.cfg = cfg
-        for name in args.clips or list(CLIPS):
+        for name in args.clips or (list(CLIPS) if args.site else README_CLIPS):
             clip = clip_claude(cfg) if name == "claude" else CLIPS[name](hub)
             clip.write()
     finally:
