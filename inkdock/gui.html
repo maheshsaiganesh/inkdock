@@ -159,6 +159,7 @@ const kv=(k,v)=>`<div class="kv"><span>${k}</span><span>${v}</span></div>`;
 async function stat(){try{st=await get('/api/status');const l=st.last_request;
  $('now').innerHTML=kv('Showing',l?`${esc(LABEL[l.showing]||l.showing)} · ${l.landscape?'landscape':'portrait'}`:'nothing yet')+kv('Last picture',l?ago(l.age_s):'never')
   +kv('Cable',st.link.up?`up · ${esc(st.link.interface)}`:'not connected')
+  +(st.computers?kv('Computers',`${st.computers.this=='mac'?'Mac':'PC'} (this one) · ${st.computers.this=='mac'?'PC':'Mac'} ${st.computers[st.computers.this=='mac'?'pc':'mac']?'answers':'not found'}`):'')
   +(st.rest?kv('Resting',!st.rest.enabled?'off':st.rest.state=='sleep'?`deeply · idle ${Math.round(st.rest.idle_s/60)} min`:st.rest.state=='away'?`yes · idle ${Math.round(st.rest.idle_s/60)} min`:'no · someone is here'):'')
   +(st.peer?kv(esc(st.peer.name),st.peer.age_s==null?'not heard from yet':st.peer.age_s<90?`stats ${st.peer.age_s} s ago`:`last stats ${Math.round(st.peer.age_s/60)} min ago`):'')
   +kv('Server',`${st.server.rss_mb} MB · ${Math.round(st.server.uptime_s/60)} min up`);
@@ -180,9 +181,10 @@ function sortable(el,items,onChange){el.innerHTML='';let dragEl=null;
   row.ondragover=e=>{e.preventDefault();if(!dragEl||dragEl===row)return;const r=row.getBoundingClientRect();row.parentNode.insertBefore(dragEl,e.clientY>r.top+r.height/2?row.nextSibling:row)};
   el.append(row)}
  function fire(){const rows=[...el.children];onChange(rows.map(r=>r.dataset.id),rows.filter(r=>r.querySelector('input').checked).map(r=>r.dataset.id))}}
-const NAME={auto:'Auto (smart)',...LABEL};
+const NAME={auto:'Auto (smart)',...LABEL,week:'Week',day:'Day'};
+const CARTAG={auto:'picks for you',claude:'off: only while one works',agenda:'also in Calendar',week:'also in Calendar',day:'also in Calendar'};
 async function car(){const c=await get('/api/carousel');
- sortable($('car'),c.items.map(i=>({id:i.id,label:NAME[i.id]||i.id,on:i.enabled,tag:i.id=='auto'?'picks for you':''})),async(order,enabled)=>{
+ sortable($('car'),c.items.map(i=>({id:i.id,label:NAME[i.id]||i.id,on:i.enabled,tag:CARTAG[i.id]||''})),async(order,enabled)=>{
   const r=await post('/api/carousel',{order,enabled});if(r.error){say(r.error);car()}else say('Carousel saved: '+r.active.map(m=>NAME[m]||m).join(' → '))})}
 
 /* ---- health ---- */

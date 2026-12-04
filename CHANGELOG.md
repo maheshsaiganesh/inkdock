@@ -26,6 +26,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   menu pictures). Each says *showing*, *tap to switch* (it answers) or *not found · tap to retry*; the choice is kept, Tailscale asks
   that computer first, and from the other computer's cable it continues over Tailscale. The computers tell the Kindle which of them
   answer (`X-InkDock-Computers`, from a `ping` on the peer path every 45 s while the Kindle is asking).
+- Control panel: the Carousel offers every view the Kindle can cycle through: Claude / Codex (on: always in the cycle; off: only while an
+  agent works, as before), and Reminders, Week and Day on their own (also in the Calendar tab). They start switched off, so a saved
+  carousel stays as it was. "On the Kindle" says which computer this is and whether the other one answers; the duplicate "Month"
+  preview tab (an old name for Calendar) is gone.
 - Control panel: a Resting section (on/off, when, music), the live screen-mirror switch, resting state and the other computer in
   "On the Kindle"; the Claude settings became "AI agents" (Claude Code, Codex). The Mac app gets Edit (copy / paste) and View > Reload.
 

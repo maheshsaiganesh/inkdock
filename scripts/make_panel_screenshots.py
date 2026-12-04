@@ -78,6 +78,7 @@ def main() -> int:
         hub.last_req = (time.time() - 4, "auto", "performance", True, False)   # the Kindle asked 4 s ago, on Auto, landscape
         hub.last_client = gui._kindle_script_version()
         hub.presence._forced_enabled = True   # (a --mock hub never rests) resting on, someone at the keyboard
+        hub.computers = lambda: {"pc": True, "mac": True}   # the other computer answers too (the Kindle's PC / Mac row)
 
     try:
         with ExitStack() as st:
