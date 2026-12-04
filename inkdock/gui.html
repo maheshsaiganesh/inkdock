@@ -47,7 +47,7 @@ textarea{width:100%;min-height:250px;resize:vertical;background:var(--soft);bord
 .lab{display:flex;align-items:center;gap:8px;color:var(--mu);font-weight:600;font-size:13px}
 /* rows */
 .row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:11px 0;border-top:1px solid var(--bd)}.row:first-of-type{border-top:0;padding-top:2px}
-.row .l{min-width:0}.row .l b{font-weight:600;display:block}.row .l span{color:var(--mu);font-size:12.5px;display:block}
+.row .l{min-width:0}.row>select{flex:none}.row .l b{font-weight:600;display:block}.row .l span{color:var(--mu);font-size:12.5px;display:block}
 .kv{display:flex;justify-content:space-between;gap:14px;padding:6px 0}.kv span:first-child{color:var(--mu)}.kv span:last-child{text-align:right;font-weight:600}
 .unit{color:var(--mu);font-size:12.5px;margin-left:6px}
 /* health */
@@ -194,7 +194,7 @@ async function act(n,confirmIt){if(confirmIt&&!confirm('Restart the server? The 
 /* ---- Kindle USB files: fixed allowlist; never a general file browser ---- */
 let kfile='';
 async function kfiles(){try{const r=await get('/api/kindle-files');$('kfstate').textContent=r.mounted?'Kindle drive connected. Open a file to inspect or edit it.':'Connect the Kindle in USB-drive mode to inspect these files.';
- $('kflist').innerHTML=r.files.map(f=>`<div class="row"><div class="l"><b>${esc(f.label)} ${f.exists?'':'<span class="mu sm">(not present)</span>'}</b><span>${esc(f.help)}</span></div><button class="btn sm" data-kf="${esc(f.name)}">${f.editable?'Open':'View log'}</button></div>`).join('');
+ $('kflist').innerHTML=r.files.map(f=>`<div class="row"><div class="l"><b>${esc(f.label)} ${r.mounted&&!f.exists?'<span class="mu sm">(not present)</span>':''}</b><span>${esc(f.help)}</span></div><button class="btn sm" data-kf="${esc(f.name)}">${f.editable?'Open':'View log'}</button></div>`).join('');
  document.querySelectorAll('[data-kf]').forEach(b=>b.onclick=()=>openKfile(b.dataset.kf));if(!r.mounted)closeKfile()}catch(e){$('kfstate').textContent='Could not inspect the Kindle drive.'}}
 async function openKfile(name){try{const f=await get('/api/kindle-files/'+encodeURIComponent(name));if(f.error)return say(f.error);kfile=f.name;$('kftitle').textContent=f.label;$('kfhelp').textContent=f.help;$('kfcontent').value=f.content;$('kfcontent').readOnly=!f.editable;$('kfsave').style.display=f.editable?'':'none';$('kfedit').style.display='block'}catch(e){say('Could not open that Kindle file')}}
 function closeKfile(){kfile='';$('kfedit').style.display='none';$('kfcontent').value=''}

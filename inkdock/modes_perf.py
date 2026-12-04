@@ -12,7 +12,7 @@ from .calendar_src import events_by_day
 from .canvas import BLACK, DARK, LIGHT, MID, dotted_rrect, fit, font, new_canvas, tw
 from .icons import draw_icon
 from .modes import Ctx, fmt_time, grid
-from .modes_common import footer, source_tag
+from .modes_common import footer, performance_source_control, source_tag
 from .widgets import panel_bars, panel_line, panel_net, panel_pacing, panel_tile
 
 
@@ -43,7 +43,8 @@ def performance(ctx: Ctx) -> Image.Image:
     if s is None or h is None:
         _no_data(d, ctx)
         return img
-    source_tag(d, ctx, "PC")
+    if not ctx.perf_sources_available:
+        source_tag(d, ctx, "PC")
     unit = ctx.cfg.get("pc", {}).get("net_unit", "mbps")
 
     if ctx.landscape:
@@ -69,6 +70,7 @@ def performance(ctx: Ctx) -> Image.Image:
     panel_net(d, panels["net"], s.net_down_kbs, s.net_up_kbs, h["down"], h["up"], unit)
     panel_bars(d, panels["ram"], "RAM", f"{s.ram_pct:.0f}%", h["ram"])
     footer(d, ctx)
+    performance_source_control(d, ctx)
     return img
 
 

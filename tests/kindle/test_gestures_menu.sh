@@ -188,7 +188,7 @@ check "a fresh picture is painted only after the copy: never out of order" "$(se
 check "... and current.png holds the fresh picture" "$(cat $CACHE/current.png)" PICTURE-NEW
 : > $M/calls.log; DEEP_REQ=1; view_preview weather; check "a pending deep clean is never run in the background (no copy then)" "$? $(grep -c eips $M/calls.log)" "1 0"
 DEEP_REQ=0; EIPS=$EIPS_SAVED; UPTIME_FILE=/nonexistent/uptime
-check "every other painter waits for a background paint first" "$(grep -c '^    paint_wait' $P/kindle/inkdock/inkdock.sh)" 5
+check "every other painter waits for a background paint first" "$(grep -c '^    paint_wait' $P/kindle/inkdock/inkdock.sh)" 6   # (the mirror's stream too)
 
 echo "== settle flash: one full flash after the last tap when taps paint without a flash"
 printf 'PICTURE' > $CACHE/current.png; TAP_CLEAN_SECONDS=20
@@ -272,7 +272,7 @@ force_full=0
 CUR_STALE=1; TAP_CLEAN_AT=1; partials_since_full=2; : > $M/calls.log; tap_clean_due 5; rc=$?
 check "settle flash with pieces on screen: fetch the whole picture (code 2), nothing flashed yet" "$rc $force_full $(grep -c eips $M/calls.log)" "2 1 0"
 check "the menu's close repaints by fetching too, and the wait loop breaks for it" \
-  "$(grep -c '\[ "$CUR_STALE" = 1 \]; then force_full=1; break; fi' $P/kindle/inkdock/inkdock.sh) $(grep -c '2) break ;; esac' $P/kindle/inkdock/inkdock.sh)" "1 1"
+  "$(grep -c '\[ "$CUR_STALE" = 1 \]; then force_full=1; break; fi' $P/kindle/inkdock/inkdock.sh) $(grep -c 'tap_clean_due "$now"; case "$?" in 0) continue ;; 2) break ;; esac' $P/kindle/inkdock/inkdock.sh)" "1 1"
 force_full=0; CUR_STALE=0
 # a regular flash coming due: whole picture
 partials_since_full=3; last_full=$(( $(date +%s) - 300 )); region_wanted "$(date +%s)"; check "a cleanup flash due: no pieces" "[$REGION_QS]" "[]"
@@ -307,7 +307,7 @@ check "450 lines logged: the file stays bounded (<= 310)" "$([ $(wc -l < $LOG) -
 
 echo "== menu hit-testing (button centres from the real layout file, mapped back to raw panel coordinates)"
 mkmenu
-check "layout + 154 pictures installed (136 menu + 4 waiting + 4 no-signal + 8 hop + black/white for the deep clean) + the checksum file" "$(ls $M/base/menu | wc -l | tr -d " ") $([ -f $M/base/menu.layout ] && echo layout) $([ -s $M/base/menu.sum ] && echo sum)" "154 layout sum"
+check "layout + 166 pictures installed (136 menu + 8 PC-button pieces + 4 waiting + 4 no-signal + 12 hop + black/white for the deep clean) + the checksum file" "$(ls $M/base/menu | wc -l | tr -d " ") $([ -f $M/base/menu.layout ] && echo layout) $([ -s $M/base/menu.sum ] && echo sum)" "166 layout sum"
 hit() { orient=$1; TOUCH=$M/touch.bin; "$PY" "$HERE/mkevents.py" "$TOUCH" "$orient" tap "$2" "$3"; wait_gesture 4; menu_hit; }
 for o in landscape portrait; do
   while read -r name x0 y0 x1 y1; do
@@ -377,6 +377,35 @@ rm -f $STATE/tz_off; tz_note 3600; check "tz_note keeps the host offset" "$(cat 
 tz_note abc; tz_note 99999; tz_note ""; check "tz_note ignores junk and out-of-range values" "$(cat $STATE/tz_off)" 3600
 printf 'HTTP/1.1 200 OK\r\nX-InkDock-Utc-Offset: -25200\r\n\r\n' > $CACHE/hdr; parse_response_headers
 check "the X-InkDock-Utc-Offset header is read" "$(cat $STATE/tz_off)" -25200
+# ---- resting (X-InkDock-Rest): nobody at the computers -> frontlight capped, cleanup flashes rarer, a touch ends it
+echo 0 > $STATE/tz_off; REST_LIGHT=0; REST_FULL_SECONDS=21600; SERVER_REST=""; FULL_EVERY=""; REST_QS=""
+printf 'HTTP/1.1 200 OK\r\nX-InkDock-Rest: away\r\n\r\n' > $CACHE/hdr; parse_response_headers
+check "rest: the X-InkDock-Rest header is read, and cleanup flashes wait REST_FULL_SECONDS" "$SERVER_REST $FULL_EVERY $(grep -c 'resting: no -> away' $LOG)" "away 21600 1"
+check "rest: midday frontlight is capped at REST_LIGHT" "$(at 12*60)" "0 rest"
+REST_LIGHT=6; check "rest: REST_LIGHT=6 caps the day level at 6" "$(at 12*60)" "6 rest"
+check "rest: a night level already below the cap is left alone" "$(at 90)" "2 night"
+REST_LIGHT=off; check "rest: REST_LIGHT=off leaves the frontlight to the schedule" "$(at 12*60)" "10 day"; REST_LIGHT=0
+: > $M/calls.log; FL_SET=""; FL_AUTO_AT=0; fl_auto $(( D0 + 12*3600 ))
+check "rest: fl_auto turns the light down and says why" "$(cat $ST/fl) $(grep -c 'resting (away): brightness -> 0' $LOG)" "0 1"
+printf 'HTTP/1.1 200 OK\r\nX-InkDock-Rest: nonsense\r\n\r\n' > $CACHE/hdr; parse_response_headers
+check "rest: a junk value means not resting" "$SERVER_REST|$FULL_EVERY" "|"
+printf 'HTTP/1.1 200 OK\r\nX-InkDock-Rest: sleep\r\n\r\n' > $CACHE/hdr; parse_response_headers
+rdnow=$(date +%s); echo $(( 12*3600 - rdnow % 86400 )) > $STATE/tz_off   # make NOW midday local, so the day level applies
+FL_SET=""; rest_end
+check "rest: a touch ends it at once, light back to the day level, and the next fetch says so" "$SERVER_REST|$FULL_EVERY|$REST_QS|$(cat $ST/fl)" "||&u=1|10"
+rest_end; check "rest: a touch while not resting changes nothing" "$REST_QS" "&u=1"
+CURL=$M/bin/curlfake; fake_resp 200 eeee "" ""; : > $M/curl.args
+fetch_frame weather landscape; fetch_frame weather landscape
+check "rest: u=1 goes out with the next fetch only" "$(grep -c 'u=1' $M/curl.args) $(wc -l < $M/curl.args | tr -d ' ') $REST_QS" "1 2 "
+CURL=$SAVED_CURL
+# a resting Kindle repaints without the regular cleanup flash (FULL_REFRESH_SECONDS 240 is long past, but REST_FULL_SECONDS is not)
+SERVER_REST=""; rest_note sleep; EIPS_R=$EIPS; EIPS=$M/bin/eips; : > $M/calls.log
+echo PICTURE-R1 > $CACHE/current.png; echo PICTURE-R2 > $CACHE/next.png; CUR_STALE=0; FETCH_304=0; force_full=0
+rnow=$(date +%s); last_full=$(( rnow - 1000 )); partials_since_full=20; paint_next "$rnow"; paint_wait 2>/dev/null
+check "rest: a changed picture is painted without the cleanup flash" "$(grep -c 'eips -f' $M/calls.log) $partials_since_full" "0 21"
+rest_note ""; echo PICTURE-R3 > $CACHE/next.png; : > $M/calls.log; paint_next "$rnow"; paint_wait 2>/dev/null
+check "rest: awake again, the overdue cleanup flash happens" "$(grep -c 'eips -f' $M/calls.log) $partials_since_full" "1 0"
+EIPS=$EIPS_R; SERVER_REST=""; FULL_EVERY=""; REST_QS=""; FL_SET=""; FL_AUTO_AT=0; echo 0 > $STATE/tz_off
 # a menu change at night is held until the day starts; the day level is untouched. Use an offset that makes NOW 03:00 local.
 dnow=$(date +%s); doff=$(( 3*3600 - dnow % 86400 )); [ "$doff" -lt -64800 ] && doff=$(( doff + 86400 )); echo "$doff" > $STATE/tz_off
 echo 10 > $STATE/fl_dash; rm -f $STATE/fl_hold
@@ -439,6 +468,26 @@ check "flip off again" "$FLIP '$FSFX' $(cat $STATE/wired.flip)" "0 '' 0"
 echo 1 > $STATE/wired.flip; load_flip; check "flip is restored from the state file" "$FLIP $FSFX" "1 -f"
 rm -f $M/src/state/wired.flip; persist_state; check "flip survives a reboot (copied to the drive's state folder)" "$(cat $M/src/state/wired.flip 2>/dev/null)" 1
 echo 0 > $STATE/wired.flip; load_flip; check "flip state 0 -> upright" "$FLIP '$FSFX'" "0 ''"
+
+echo "== the PC button follows the link"
+s_sh="$SERVER_HOST"; s_fn="${fail_n:-}"; s_ld="$LOCAL_DIR"; s_so="$SCREEN_ON"
+SCREEN_ON=1; check "mirror up -> Back to dashboard" "$(menu_btn_state)" back
+SCREEN_ON=0; LOCAL_DIR=""; SERVER_HOST=pc; fail_n=0; check "the PC answering -> PC screen" "$(menu_btn_state)" pcscreen
+fail_n=3; check "the PC not answering -> Reconnect PC" "$(menu_btn_state)" reconnect
+fail_n=0; SERVER_HOST=mac; check "the Mac's live view -> Reconnect PC" "$(menu_btn_state)" reconnect
+SERVER_HOST=pc; LOCAL_DIR=inbox; check "pushed pictures -> Reconnect PC" "$(menu_btn_state)" reconnect
+LOCAL_DIR=""; orient=landscape; FSFX=""; FLIP=0
+MENU_XY=1; : > $M/calls.log; menu_btn_paint pcscreen
+check "the PC screen piece is painted at its place, and the button now means it" "$MENU_BTN $(grep -c 'eips -g .*/menu/btn-pcscreen.landscape.x[0-9]*.y[0-9]*.png -x [0-9][0-9]* -y [0-9][0-9]*' $M/calls.log)" "pcscreen 1"
+orient=portrait; FSFX="-f"; : > $M/calls.log; menu_btn_paint back
+check "flipped portrait uses its own piece" "$MENU_BTN $(grep -c 'btn-back.portrait-f.x' $M/calls.log)" "back 1"
+: > $M/calls.log; menu_btn_paint reconnect; check "Reconnect PC is already in the menu picture: nothing extra painted" "$MENU_BTN $(grep -c btn- $M/calls.log)" "reconnect 0"
+MENU_XY=0; menu_btn_paint pcscreen; check "an eips without -x/-y keeps the picture's Reconnect PC (label and action agree)" "$MENU_BTN" reconnect
+MENU_XY=1; hidden="$(ls $M/base/menu/btn-back.portrait-f.x*)"; mv "$hidden" $M/hide.png
+menu_btn_paint back; check "an older menu folder without the pieces keeps Reconnect PC" "$MENU_BTN" reconnect
+mv $M/hide.png "$hidden"
+orient=portrait; FSFX=""; FLIP=0; MENU_XY=""
+SERVER_HOST="$s_sh"; fail_n="$s_fn"; LOCAL_DIR="$s_ld"; SCREEN_ON="$s_so"
 # the picture itself: offline files carry a -f suffix; online requests carry f=0|1
 mkdir -p $M/inbox; cp $M/base/menu/landscape.b0.a0.png $M/inbox/weather.landscape.png; cp $M/base/menu/landscape-f.b0.a0.png $M/inbox/weather.landscape-f.png
 LOCAL_DIR=$M/inbox; FLIP=0; FSFX=""; fetch_frame weather landscape; check "offline: upright file used" "$(cmp -s $CACHE/next.png $M/inbox/weather.landscape.png && echo same)" same
@@ -611,6 +660,11 @@ STATE=$M/base/state; PROFILE=wired; auto_pause_start 100
 check "a manual tap pauses auto for the configured interval" "$auto_pause_until" 177
 idx=3; : > "$STATE/$PROFILE.mode"; auto_pause_resume 176; check "pause remains active before its deadline" "$idx $auto_pause_until" "3 177"
 auto_pause_resume 177; check "auto resumes and updates the saved mode at expiry" "$idx $auto_pause_until $(cat "$STATE/$PROFILE.mode")" "1 0 1"
+check "... and that fetch tells the host it was the Kindle's own step, not a touch" "$CYCLE_QS" "&c=1"
+S_CURL=$CURL; CURL=$M/bin/curlfake; fake_resp 200 eeee "" ""; : > $M/curl.args
+fetch_frame weather landscape; fetch_frame weather landscape
+check "c=1 goes out with the next fetch only" "$(grep -c 'c=1' $M/curl.args) $(wc -l < $M/curl.args | tr -d ' ') $CYCLE_QS" "1 2 "
+CURL=$S_CURL
 printf 'HTTP/1.0 200 OK\r\nX-Refresh-Seconds: 12\r\nX-InkDock-Mode: performance\r\n\r\n' > "$CACHE/hdr"
 SERVER_REFRESH=""; SERVER_MODE=""; parse_response_headers
 check "refresh header still controls cadence" "$SERVER_REFRESH" 12
@@ -627,7 +681,7 @@ parse_response_headers; check "malformed client update marker is ignored" "[$SER
 # A remote client update is deliberately one fixed, verified script—not a general
 # file transfer.  Exercise its real downloader/install path with a tiny curl stub.
 printf '#!/bin/sh\necho old-client\n' > "$SRC/inkdock.sh"; cp "$SRC/inkdock.sh" "$BASE/inkdock.sh"
-printf '#!/bin/sh\necho verified-new-client\n' > "$M/new-client.sh"
+printf '#!/bin/sh\nINKDOCK_VERSION="99991231.1"\necho verified-new-client\n' > "$M/new-client.sh"
 cat > "$M/bin/curl-update" <<EOS
 #!/bin/sh
 out=""; previous=""
@@ -641,6 +695,17 @@ LINK=tailnet; LOCAL_DIR=""; TS_HOST_CUR="$test_tail_ip"; TS_PORT=1055; URL="http
 client_update "$update_sha"; update_rc=$?
 check "fixed client update verifies, stages, and replaces both runnable copies" "$update_rc $(cmp -s "$SRC/inkdock.sh" "$M/new-client.sh" && echo source) $(cmp -s "$BASE/inkdock.sh" "$M/new-client.sh" && echo run) $(grep -qx 'echo old-client' "$SRC/inkdock.sh.prev" && echo backup)" "0 source run backup"
 client_update "$update_sha"; check "same client offer does not restart or rewrite it" "$?" 2
+check "version_ge: newer day, same day higher, equal, older, malformed" \
+  "$(version_ge 20261204.1 20261203.9 && echo a)$(version_ge 20261203.10 20261203.9 && echo b)$(version_ge 20261203.1 20261203.1 && echo c)$(version_ge 20261202.9 20261203.1 || echo d)$(version_ge '' 20261203.1 || echo e)$(version_ge x.1 20261203.1 || echo f)" "abcdef"
+# Two computers: the one whose checkout is behind must not roll the Kindle back (lab autosync keeps them level; this is the backstop).
+printf '#!/bin/sh\necho old-client\n' > "$SRC/inkdock.sh"; cp "$SRC/inkdock.sh" "$BASE/inkdock.sh"
+printf '#!/bin/sh\nINKDOCK_VERSION="20200101.1"\necho stale-host-client\n' > "$M/new-client.sh"
+old_sha="$(sha256sum "$M/new-client.sh" | awk '{print $1}')"; : > "$LOG"; CU_REFUSED=""
+client_update "$old_sha"; old_rc=$?
+check "an older client offer is refused and nothing is replaced" "$old_rc $(grep -qx 'echo old-client' "$SRC/inkdock.sh" && echo kept) $(grep -c 'older than this one' "$LOG")" "1 kept 1"
+rm -f "$M/new-client.sh"; client_update "$old_sha"; check "a refused offer is not downloaded again" "$? $(grep -c 'download failed' "$LOG")" "1 0"
+printf '#!/bin/sh\necho no-version-client\n' > "$M/new-client.sh"; nov_sha="$(sha256sum "$M/new-client.sh" | awk '{print $1}')"
+client_update "$nov_sha"; check "an offer without a version is refused" "$? $(grep -qx 'echo old-client' "$SRC/inkdock.sh" && echo kept)" "1 kept"
 LINK=tailnet; LOCAL_DIR=""; MIN_REFRESH=15; MAX_REFRESH=3600; REFRESH_SECONDS=60; REFRESH_OVERRIDE=0; SERVER_REFRESH=""; CHARGING_REFRESH=10; INTERACTIVE_REFRESH=5; INKDOCK_DOCKED=1
 SERVER_INTERACTIVE=""; check "docked tailnet caps ordinary refreshes at 10 s" "$(refresh_for)" 10
 SERVER_INTERACTIVE=1; check "a panel command gets a brief 5 s docked follow-up" "$(refresh_for)" 5
@@ -694,6 +759,14 @@ check "an over-long change code is ignored" "[$SERVER_WATCH]" "[]"
 SERVER_MODE=claude; SERVER_HOTSPOT="620 110 985 290"; orient=landscape; FLIP=0
 VX=""; TX=200; TY=150; bus_tap_hit; check "a tap on the buttons goes to the host" "$?" 0
 TX=900; TY=500; bus_tap_hit; check "a tap elsewhere on the Claude view navigates" "$?" 1
+SERVER_MODE=performance; SERVER_HOTSPOT="722 1 964 23"; orient=portrait; FLIP=0
+# a 1000x1000 touch range makes raw = per-mille here; the tests after this one expect the panel's own range, so it is put back
+s_xm="$TOUCH_X_MAX"; s_ym="$TOUCH_Y_MAX"; s_sw="$TOUCH_SWAP"; s_fx="$TOUCH_FLIP_X"; s_fy="$TOUCH_FLIP_Y"
+TOUCH_X_MAX=1000; TOUCH_Y_MAX=1000; TOUCH_SWAP=no; TOUCH_FLIP_X=no; TOUCH_FLIP_Y=no
+TX=850; TY=12; bus_tap_hit; check "a Performance source-button tap goes to the host" "$? $VX $VY" "0 850 12"
+TX=500; TY=12; bus_tap_hit; check "a tap outside the Performance toggle navigates" "$?" 1
+TOUCH_X_MAX="$s_xm"; TOUCH_Y_MAX="$s_ym"; TOUCH_SWAP="$s_sw"; TOUCH_FLIP_X="$s_fx"; TOUCH_FLIP_Y="$s_fy"
+check "a Performance source tap does not pin the Auto carousel view" "$(grep -c 'SERVER_MODE.*!= performance.*stay put' $P/kindle/inkdock/inkdock.sh)" 1
 # watch_poll reads only the status line curl wrote; the background curl itself is a stub here
 printf '#!/bin/sh\nexit 0\n' > $M/bin/curlwatch; chmod +x $M/bin/curlwatch; OLDCURL="$CURL"; CURL=$M/bin/curlwatch
 SERVER_WATCH=abc; LOCAL_DIR=""; WATCH_OFF_UNTIL=0; watch_start auto landscape; check "a watch starts when the host sent a change code" "$([ -n "$WATCH_PID" ] && echo yes)" yes
@@ -770,6 +843,44 @@ check "a hop keeps the USB network up and the ending loop starts the next one la
   "$(grep -c 'elif \[ -z "$HANDOFF_TO" \]; then usb_net_off; fi; purge_crash_reports; rm -f "$STATE/$PROFILE.pid"; handoff_spawn' $P/kindle/inkdock/inkdock.sh)" 1
 check "on the Mac (or pushed pictures) the gesture hops instead of asking the Mac for the PC's screen" \
   "$(grep -c 'elif \[ -n "$LOCAL_DIR" \] || { \[ "$SERVER_HOST" = mac \] && \[ "$LINK" != tailnet \]; }; then mirror_hop || continue' $P/kindle/inkdock/inkdock.sh)" 1
+echo "== power: unplugged or on a charger, the dashboard continues wirelessly instead of stopping"
+pw_out="$(
+  : > $BASE/tailnet.conf; rm -f $STATE/handoff; : > $LOG; DOCK_ONLY=yes; DOCK_GRACE=15; CHARGER_GRACE=20; BATTERY_MIN=15; WIRELESS_PROFILE=tailnet
+  t=$(date +%s); echo 1 > $M/carrier; USB_CARRIER=$M/carrier
+  PROFILE=wired; LINK=usb; LOCAL_DIR=""; fail_since=0; undocked_since=0; on_battery=0; HOP_NOW=0; HANDOFF_TO=""
+  INKDOCK_DOCKED=0; power_step $t; a1=$?; power_step $(( t + 14 )); a2=$?; echo "A=$a1 $a2 [$HANDOFF_TO]"
+  power_step $(( t + 15 )); echo "B=$? $HOP_NOW $HANDOFF_TO $HOP_KIND $(handoff_fresh && echo marked) $(grep -c "unplugged: continuing on 'tailnet'" $LOG)"; rm -f $STATE/handoff
+  HANDOFF_TO=""; HOP_NOW=0; undocked_since=0; INKDOCK_DOCKED=1
+  power_step $t; c1=$?; fail_since=$(( t - 30 )); power_step $t; c2=$?; echo 0 > $M/carrier; fail_since=$(( t - 5 )); power_step $t; c3=$?
+  echo "C=$c1 $c2 $c3 [$HANDOFF_TO]"
+  fail_since=$(( t - 25 )); power_step $t; echo "D=$? $HANDOFF_TO $(grep -c 'a charger) and no pictures for 25s' $LOG)"; rm -f $STATE/handoff; HANDOFF_TO=""
+  LOCAL_DIR=inbox; power_step $t; d2=$?; LOCAL_DIR=""; echo 1 > $M/carrier; echo "D2=$d2 [$HANDOFF_TO]"
+  PROFILE=tailnet; LINK=tailnet; fail_since=0; INKDOCK_DOCKED=0; INKDOCK_BATT=80; undocked_since=0
+  power_step $t; e1=$?; power_step $(( t + 3600 )); e2=$?; echo "E=$e1 $e2 $on_battery [$HANDOFF_TO] $(grep -c 'on battery: the wireless dashboard stays up' $LOG)"
+  INKDOCK_BATT=14; power_step $(( t + 3610 )); f1=$?; batt_next=0; power_step $(( t + 3620 )); f2=$?
+  echo "F=$f1 $f2 $(grep -c 'battery at 14% (below 15%): giving the screen back' $LOG)"
+  INKDOCK_BATT=80; on_battery=1; INKDOCK_DOCKED=1; power_step $t; g1=$?; power_step $t; g2=$?; echo "G=$g1 $g2 $on_battery $(grep -c 'plugged in again' $LOG)"
+  rm -f $BASE/tailnet.conf; PROFILE=wired; LINK=usb; INKDOCK_DOCKED=0; undocked_since=0; : > $LOG
+  power_step $(( t + 100 )); power_step $(( t + 120 )); echo "H=$? [$HANDOFF_TO] $(grep -c 'undocked: giving the screen back' $LOG)"
+  : > $BASE/tailnet.conf; WIRELESS_PROFILE=none; undocked_since=0; power_step $(( t + 100 )); power_step $(( t + 120 )); echo "I=$? [$HANDOFF_TO]"
+  DOCK_ONLY=no; WIRELESS_PROFILE=tailnet; power_step $(( t + 999 )); echo "J=$? [$HANDOFF_TO]"
+  rm -f $BASE/tailnet.conf $STATE/handoff
+)"
+pv() { echo "$pw_out" | sed -n "s/^$1=//p"; }
+check "unplugged: the cable profile waits out DOCK_GRACE (a wiggle of the cable is not a hop)" "$(pv A)" "0 0 []"
+check "... then hands over to the wireless profile (marked, so the watcher stays out) instead of giving the screen back" "$(pv B)" "1 1 tailnet wireless marked 1"
+check "docked to a computer: nothing, also with no pictures (the computer still has its carrier), or a charger only briefly" "$(pv C)" "0 0 0 []"
+check "a power-only charger (no carrier) and no pictures for CHARGER_GRACE: wireless (the screen stuck at 12:45 on 2026-12-02)" "$(pv D)" "1 tailnet 1"
+check "the pushed-pictures profile needs no computer: it stays on a charger" "$(pv D2)" "0 []"
+check "the wireless profile stays up on battery (logged once)" "$(pv E)" "0 0 1 [] 1"
+check "below BATTERY_MIN it gives the screen back (looked at once a minute)" "$(pv F)" "0 1 1"
+check "plugged in again after battery: it ends, so the cable or the charger decides" "$(pv G)" "1 0 0 1"
+check "no wireless profile on the Kindle: the old behaviour (screen back after DOCK_GRACE)" "$(pv H)" "1 [] 1"
+check "WIRELESS_PROFILE=none: the old behaviour too" "$(pv I)" "1 []"
+check "DOCK_ONLY=no: power is never looked at" "$(pv J)" "0 []"
+check "the loop asks power_step on every slice" "$(grep -c 'power_step "$now" || return 0' $P/kindle/inkdock/inkdock.sh)" 1
+check "the watcher never thaws the screen in the middle of a hand-over" \
+  "$(grep -c 'ui.frozen" \] && ! loop_alive "$AUTO_PC" && ! loop_alive "$AUTO_MAC" && ! loop_alive "$AUTO_WIFI" && ! handoff_fresh; then' $P/kindle/inkdock/inkdock.sh)" 1
 echo "== carousel set by the host"
 printf 'X-InkDock-Carousel: auto,weather,performance\r\n' > $CACHE/hdr; SERVER_CAROUSEL=""; parse_response_headers
 check "the host's carousel is read" "$SERVER_CAROUSEL" "auto weather performance"
@@ -1214,7 +1325,7 @@ check "grab refused (helper exits 3): logged, and touches are read shared" "$r [
 rm -f $M/grab.fail $BASE/luajit; LUAJIT=$M/nothing; : > $LOG; grab_start; grab_start
 check "no KOReader: said once, nothing started" "$? [$GRAB_PID] $(grep -c 'no .*nothing (KOReader)' $LOG)" "1 [] 1"
 TOUCH_GRAB=no; grab_start; check "TOUCH_GRAB=no: never grabs" "$?" 1
-check "run_loop grabs first and its EXIT trap lets go" "$(grep -c '^    grab_start   # first' $P/kindle/inkdock/inkdock.sh) $(grep -c "trap 'paint_wait; watch_stop; grab_stop;" $P/kindle/inkdock/inkdock.sh)" "1 1"
+check "run_loop grabs first and its EXIT trap lets go" "$(grep -c '^    grab_start   # first' $P/kindle/inkdock/inkdock.sh) $(grep -c "trap 'paint_wait; stream_stop; watch_stop; grab_stop;" $P/kindle/inkdock/inkdock.sh)" "1 1"
 sleep 30 & orphan=$!; echo $orphan > $STATE/grab.pid; : > $LOG; grab_orphan
 check "the auto watcher stops a helper no dashboard is using (it would keep every touch from the stock UI)" "$(kill -0 $orphan 2>/dev/null && echo alive || echo stopped) $([ -f $STATE/grab.pid ] && echo pid) $(grep -c 'no dashboard was using' $LOG)" "stopped  1"
 check "the helper also lets go by itself once its dashboard is gone" "$(grep -c 'C.getppid() ~= parent then break' $P/kindle/inkdock/inkdock.sh)" 1
@@ -1232,7 +1343,7 @@ check "without a hop the screen is given back as before" "$(grep -c 'preventScre
 check "the next loop takes the frozen screen over as it is (no second freeze, the user's own brightness kept)" "$(grep -c 'killall -STOP' $M/calls.log) $(cat $STATE/fl_saved)" "0 9"
 unset INKDOCK_HANDOFF; INKDOCK_RESTART=""; rm -f $STATE/ui.frozen
 check "the hop's new loop is told it is a hop; a failed one still gives the screen back" "$(grep -c 'INKDOCK_HANDOFF=1 setsid sh' $P/kindle/inkdock/inkdock.sh) $(grep -c 'INKDOCK_RESTART\$INKDOCK_HANDOFF" \] && trap' $P/kindle/inkdock/inkdock.sh)" "1 1"
-check "the hop pictures exist (to the PC, and back)" "$(ls $M/base/menu/hop-pc.*.png $M/base/menu/hop-back.*.png 2>/dev/null | wc -l | tr -d ' ')" 8
+check "the hop pictures exist (to the PC, back, and wireless)" "$(ls $M/base/menu/hop-pc.*.png $M/base/menu/hop-back.*.png $M/base/menu/hop-wireless.*.png 2>/dev/null | wc -l | tr -d ' ')" 12
 
 echo "== the mirror's change watch brings the picture itself (one connection per update)"
 cat > $M/bin/curl-inline <<EOS
@@ -1262,5 +1373,111 @@ echo 200 > $M/inline.code; SERVER_WATCH=s0a1b2; watch_start screen landscape; wa
 fetch_frame screen landscape
 check "a gesture in between: the inline picture is dropped and the gesture is fetched" "$(grep -c 'SECOND FETCH' $M/curl.args) $WATCH_INLINE" "1 0"
 CURL="$OLDCURL"; WATCH_PID=""; SERVER_WATCH=""; TAP_QS=""
+
+echo "== the watch over a link that drops held requests (Tailscale: curl rc=52 after ~30 s)"
+printf '#!/bin/sh\necho "$*" >> %s/curl.args; exit 52\n' "$M" > $M/bin/curl52; chmod +x $M/bin/curl52
+OLDCURL="$CURL"; CURL=$M/bin/curl52; LINK=usb; URL="https://192.168.15.200:8443/frame.png"; HDR_FILE=$M/hdr; : > $HDR_FILE; CA_FILE=""
+: > $LOG; : > $M/curl.args; WATCH_HOLD=""; WATCH_OFF_UNTIL=0; watch_fail_n=0; SERVER_WATCH=abc; LOCAL_DIR=""; GRAB_PID=""
+watch_start auto landscape; wait "$WATCH_PID" 2>/dev/null; WATCH_T0=$(( $(date +%s) - 30 ))
+watch_poll; r=$?
+check "dropped after 30 s: hold half as long and ask again at once (not off for a minute)" \
+  "$r $WATCH_HOLD $([ -n "$WATCH_PID" ] && echo armed) $WATCH_OFF_UNTIL $(grep -c 'dropped after 30 s (curl rc=52); holding at most 12 s' $LOG)" "1 12 armed 0 1"
+wait "$WATCH_PID" 2>/dev/null
+check "... and the new request asks for 12 s" "$(tail -n 1 $M/curl.args | grep -c '&w=12&s=abc')" 1
+WATCH_T0=$(( $(date +%s) - 30 )); watch_poll; wait "$WATCH_PID" 2>/dev/null; WATCH_T0=$(( $(date +%s) - 30 )); watch_poll
+check "down to 6 s; dropped even then: off for a minute, as before" "$WATCH_HOLD $([ "$WATCH_OFF_UNTIL" -gt "$(date +%s)" ] && echo off)" "6 off"
+WATCH_HOLD=""; WATCH_OFF_UNTIL=0; watch_start auto landscape; wait "$WATCH_PID" 2>/dev/null; WATCH_T0=$(date +%s); watch_poll
+check "dropped at once (no host there): not a hold problem, off for a minute" "${WATCH_HOLD} $([ "$WATCH_OFF_UNTIL" -gt "$(date +%s)" ] && echo off)" "25 off"
+# a finished watch wakes the gesture wait through the touch FIFO (16 bytes touch_scan ignores)
+printf '#!/bin/sh\n[ "$1" = -w ] && printf "%%s" "$2"\nexit 0\n' > $M/bin/curlwake; chmod +x $M/bin/curlwake; CURL=$M/bin/curlwake
+mkfifo $M/wake.fifo; exec 3<> $M/wake.fifo; GRAB_FIFO=$M/wake.fifo; GRAB_PID=$$; WATCH_OFF_UNTIL=0; SERVER_WATCH=abc
+watch_start auto landscape; wait "$WATCH_PID" 2>/dev/null
+touch_batch 1; g_l=0; g_px=-; g_py=-; TX=""; TY=""; LX=""; LY=""; touch_scan
+check "the watch's 16 bytes arrive on the touch FIFO and are no touch" "$(head -c 16 $CACHE/gb.bin) $g_l" "WAKEWAKEWAKEWAKE 0"
+exec 3<&-; rm -f $M/wake.fifo; GRAB_PID=""; GRAB_FIFO=""; WATCH_PID=""; CURL="$OLDCURL"; WATCH_HOLD=""; SERVER_WATCH=""
+
+echo "== the mirror's paints without the stream: KOReader's fbink, DU then a 16-grey repaint"
+cat > $M/bin/fbink <<EOS
+#!/bin/sh
+[ "\$1" = -e ] && { echo "viewWidth=1072;viewHeight=1448;deviceName='Kindle PaperWhite 3';deviceCodename='Muscat';devicePlatform='Wario';deviceId=0x201"; exit 0; }
+echo "fbink \$*" >> $M/calls.log; exit 0
+EOS
+chmod +x $M/bin/fbink
+FBINK=$M/bin/fbink; FBINK_OK=""; FBINK_LIB=""; rm -f $BASE/fbink; MIRROR_PAINT=auto; MIRROR_FAST=du; MIRROR_SETTLE=gl16; MIRROR_SETTLE_SECONDS=2
+SCREEN_ON=1; IN_MENU=0; CUR_STALE=0; MIRROR_SETTLE_AT=0; MIRROR_SETTLE_REQ=0; printf 'frame-m' > $CACHE/current.png; : > $M/calls.log; : > $LOG
+paint partial
+check "in the mirror a picture goes up with DU through fbink (copied into RAM), and a repaint is due 2 s later" \
+  "$(cat $M/calls.log) $([ -x $BASE/fbink ] && echo ram) $([ "$MIRROR_SETTLE_AT" -ge $(( $(date +%s) + 1 )) ] && echo armed)" "fbink -q -W DU -g file=$CACHE/current.png ram armed"
+check "... and says which Kindle fbink found" "$(grep -c "mirror paints: fbink (du while it changes, gl16 once still); deviceName=Kindle PaperWhite 3 deviceCodename=Muscat devicePlatform=Wario deviceId=0x201" $LOG)" 1
+: > $M/calls.log; mirror_settle_due "$MIRROR_SETTLE_AT"; r=$?
+check "once still: the same picture again in 16 greys (GL16), nothing more pending" "$r $(cat $M/calls.log) $MIRROR_SETTLE_AT $MIRROR_SETTLE_REQ" "0 fbink -q -W GL16 -g file=$CACHE/current.png 0 0"
+MIRROR_SETTLE_AT=5; CUR_STALE=1; REGION_FULL_NEXT=0; mirror_settle_due 9; r=$?
+check "pieces on the screen: the whole picture is fetched first, then repainted in greys" "$r $REGION_FULL_NEXT $MIRROR_SETTLE_REQ" "2 1 1"
+CUR_STALE=0; : > $M/calls.log; paint partial
+check "... that next paint is the 16-grey one" "$(cat $M/calls.log) $MIRROR_SETTLE_REQ" "fbink -q -W GL16 -g file=$CACHE/current.png 0"
+printf 'p1' > $CACHE/reg-1.png; REG_LIST="1:64:128"; : > $M/calls.log; regions_paint
+check "changed pieces in the mirror: DU at their place" "$(cat $M/calls.log)" "fbink -q -W DU -g file=$CACHE/reg-1.png,x=64,y=128"
+SCREEN_ON=0; : > $M/calls.log; paint partial
+check "outside the mirror: eips as always" "$(cat $M/calls.log)" "eips -g $CACHE/current.png"
+SCREEN_ON=1; MIRROR_PAINT=eips; FBINK_OK=""; : > $M/calls.log; paint partial
+check "MIRROR_PAINT=eips: eips in the mirror too" "$(cat $M/calls.log)" "eips -g $CACHE/current.png"
+MIRROR_PAINT=auto; FBINK_OK=""; SCREEN_ON=0; MIRROR_SETTLE_AT=0; MIRROR_SETTLE_REQ=0
+
+echo "== the mirror's live stream: started after a mirror picture, stopped before anything else paints"
+cat > $M/bin/luajit-stub <<EOS
+#!/bin/sh
+case "\$2" in
+  probe) echo "fb mxc_epdc_fb 1072x1448 8 bpp, stride 1088, rotate 0; zlib yes"; exit 0 ;;
+  run) echo "painter \$*" >> $M/calls.log; cat > $M/stream.got
+       mode="\$(cat $M/painter.mode 2>/dev/null)"
+       case "\$mode" in
+         rc5) echo "updates=0 fast=0 settle=0 flash=0 kb=0 secs=0 paint_ms=0 link_kbps=0 end=framebuffer" >> "\$5"; exit 5 ;;
+         none) echo "updates=0 fast=0 settle=0 flash=0 kb=0 secs=0 paint_ms=0 link_kbps=0 end=no stream" >> "\$5"; exit 0 ;;
+         *) printf '"e0e0"' > "\$4"; echo "updates=3 fast=2 settle=1 flash=0 kb=12 secs=1 paint_ms=50 link_kbps=900 end=age" >> "\$5"; exit 0 ;;
+       esac ;;
+esac
+EOS
+cat > $M/bin/curlstream <<EOS
+#!/bin/sh
+echo "\$*" >> $M/curl.args
+hdr=""; while [ \$# -gt 0 ]; do [ "\$1" = -D ] && hdr="\$2"; shift; done
+code="\$(cat $M/stream.code 2>/dev/null || echo 200)"
+printf 'HTTP/1.0 %s X\r\n\r\n' "\$code" > "\$hdr"
+[ "\$code" = 200 ] && printf 'STREAMBODY'
+[ -f $M/stream.hold ] && sleep 30
+exit 0
+EOS
+chmod +x $M/bin/luajit-stub $M/bin/curlstream
+OLDCURL="$CURL"; CURL=$M/bin/curlstream; LUAJIT=$M/bin/luajit-stub; rm -f $BASE/luajit; MIRROR_STREAM=auto; STREAM_OK=""; STREAM_OFF_UNTIL=0; STREAM_FAILS=0
+SCREEN_ON=1; SERVER_MODE=screen; LOCAL_DIR=""; ETAG_CUR='"a1"'; CUR_STALE=0; FLIP=0; partials_since_full=0; : > $M/curl.args; : > $M/calls.log; : > $LOG; rm -f $M/painter.mode $M/stream.code $M/stream.hold
+stream_start landscape; r=$?
+check "a mirror picture on screen: the stream starts (painter probed once and logged)" "$r $([ -n "$PAINTER_PID" ] && echo running) $(grep -c 'mirror stream: available (fb mxc_epdc_fb 1072x1448 8 bpp, stride 1088, rotate 0; zlib yes)' $LOG)" "0 running 1"
+while stream_alive; do sleep 1; done
+check "one held request for /stream, saying which picture is on the screen" \
+  "$(grep -c -- "-H If-None-Match: \"a1\"" $M/curl.args) $(grep -c '/stream?o=landscape&f=0&z=1' $M/curl.args) $(grep -c -- ' -N ' $M/curl.args)" "1 1 1"
+stream_check; r=$?
+check "it ended by itself (time for a new one): the screen shows its last picture, current.png is older" \
+  "$r $ETAG_CUR $CUR_STALE $partials_since_full $(cat $M/stream.got) $STREAM_FAILS" "1 \"e0e0\" 1 1 STREAMBODY 0"
+check "the painter was told who to stay alive for and what to write where" "$(grep -c "painter $BASE/painter.lua run $$ $CACHE/stream.etag $CACHE/stream.stats du gl16" $M/calls.log)" 1
+SERVER_MODE=claude; stream_start landscape; check "the host shows another view (a Claude request): no stream" $? 1
+SERVER_MODE=screen; SCREEN_ON=0; stream_start landscape; check "not in the mirror: no stream" $? 1
+SCREEN_ON=1; echo 404 > $M/stream.code; echo none > $M/painter.mode; : > $LOG; ETAG_CUR='"a2"'
+stream_start landscape; while stream_alive; do sleep 1; done; stream_check
+check "an older host (404): ordinary pictures for 10 min, the screen untouched" \
+  "$([ "$STREAM_OFF_UNTIL" -gt $(( $(date +%s) + 500 )) ] && echo off) $ETAG_CUR $(grep -c 'this host does not stream' $LOG)" "off \"a2\" 1"
+stream_start landscape; check "... no stream meanwhile" $? 1
+STREAM_OFF_UNTIL=0; rm -f $M/stream.code; echo rc5 > $M/painter.mode; : > $LOG
+stream_start landscape; while stream_alive; do sleep 1; done; stream_check
+check "a framebuffer the painter does not know: off for this run" "$STREAM_OK $(grep -c 'mirror stream: off for this run (painter rc=5: framebuffer)' $LOG)" "0 1"
+STREAM_OK=1; rm -f $M/painter.mode; : > $M/stream.hold
+stream_start landscape; sleep 1; pp="$PAINTER_PID"; cp_="$STREAM_CURL"
+stream_stop
+check "a tap, the menu or the end of the dashboard stop it at once (painter and curl)" \
+  "[$PAINTER_PID] $(kill -0 "$pp" 2>/dev/null && echo painter-alive) $(kill -0 "$cp_" 2>/dev/null && echo curl-alive)" "[]  "
+rm -f $M/stream.hold
+check "the loop stops the stream before fetching, the menu and the EXIT trap first" \
+  "$(grep -c '^        stream_stop   # (first' $P/kindle/inkdock/inkdock.sh) $(grep -c '^                        stream_stop   # the menu' $P/kindle/inkdock/inkdock.sh) $(grep -c "trap 'paint_wait; stream_stop;" $P/kindle/inkdock/inkdock.sh)" "1 1 1"
+MIRROR_STREAM=no; STREAM_OK=""; stream_start landscape; check "MIRROR_STREAM=no: never" $? 1
+CURL="$OLDCURL"; MIRROR_STREAM=auto; STREAM_OK=""; SCREEN_ON=0; SERVER_MODE=""; ETAG_CUR=""; CUR_STALE=0
 
 echo; echo "RESULT: $pass passed, $fail failed"; [ "$fail" -eq 0 ]

@@ -7,10 +7,11 @@ for it only while the Kindle is on this view, over the cable or over Tailscale a
 
 Cost is paid only while the Kindle is on this view: a grab of a 4K display is ~65 ms (Pillow's ImageGrab: GDI on Windows,
 `screencapture` on macOS, which needs the Screen Recording permission). While zoomed only the visible part is grabbed (1/16 of the
-display at 4x). The change watch (long poll) asks `sig()` every 0.25 s; a grab is reused for an adaptive interval (about ten times
-what the last grab took, at least 0.4 s, at most `poll`), so capturing stays near a tenth of one core at most; its thumbnail is
-computed once per grab. The code changes at most every `min_interval` seconds, and only when more than `noise` thumbnail pixels
-changed, so a blinking text cursor does not keep the e-ink repainting.
+display at 4x). The change watch (long poll) and the live stream (inkdock/stream.py) ask `sig()` every 0.1 s; a grab is reused
+for an adaptive interval (about six times what the last grab took, at least 0.25 s, at most `poll`: ~0.4 s and a sixth of one
+core for a 4K display, less while zoomed); its thumbnail is computed once per grab. The code changes at most every `min_interval`
+seconds, and only when more than `noise` thumbnail pixels changed, so a blinking text cursor does not keep the e-ink repainting.
+All of this runs only while a Kindle has the mirror open.
 
 Privacy: a capture lives in memory only (the frame cache and the server's short ETag history). Nothing is written to disk or logged.
 """
@@ -24,7 +25,8 @@ from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 THUMB = 8          # the change signature compares the display reduced this many times (4K -> 480x270)
 MAX_ZOOM = 4.0     # a pinch zooms up to this
-MIN_POLL = 0.4     # seconds: the shortest a grab is reused (adaptive, see grab())
+MIN_POLL = 0.25    # seconds: the shortest a grab is reused (adaptive, see grab())
+GRAB_SHARE = 6     # a grab is reused for this many times what it took (a sixth of a core at most)
 CAPTION_H = 44     # px of the full view's caption line (only when there is room under the picture)
 
 
@@ -40,7 +42,8 @@ def settings(cfg: dict) -> dict:
     inv = s.get("invert", "auto")
     inv = inv if inv in (True, False) else ("auto" if str(inv).lower() not in ("true", "false") else str(inv).lower() == "true")
     return {"enabled": bool(s.get("enabled", sys.platform == "win32")), "invert": inv, "zoom": num("zoom", 2.0, 1.25, 4.0),
-            "poll": num("poll", 1.0, 0.4, 10.0), "min_interval": num("min_interval", 1.0, 0.5, 60.0),
+            "poll": num("poll", 0.4, MIN_POLL, 10.0), "min_interval": num("min_interval", 0.3, 0.2, 60.0),
+            "stream": bool(s.get("stream", True)), "settle": num("settle", 0.6, 0.2, 5.0),
             "noise": int(num("noise", 6, 0, 10000)), "sharpen": bool(s.get("sharpen", True)),
             "contrast": bool(s.get("contrast", True)), "color": num("color", 1.0, 0.0, 2.0),
             "dither": bool(s.get("dither", True))}
@@ -183,8 +186,8 @@ class Screen:
         return settings(self.cfg)
 
     def reuse_for(self) -> float:
-        """Seconds a grab is reused: ~10x what grabbing costs here (a tenth of a core at most), within MIN_POLL..[screen] poll."""
-        return min(self.opts["poll"], max(MIN_POLL, 10 * self._grab_s))
+        """Seconds a grab is reused: GRAB_SHARE x what grabbing costs here, within MIN_POLL..[screen] poll."""
+        return min(self.opts["poll"], max(MIN_POLL, GRAB_SHARE * self._grab_s))
 
     def _bbox(self) -> tuple[int, int, int, int] | None:
         """While zoomed: the visible part of the display (display px), so only that is grabbed. None = the whole display."""

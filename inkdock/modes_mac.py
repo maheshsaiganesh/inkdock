@@ -7,7 +7,7 @@ from .canvas import BLACK, DARK, LIGHT, MID, WHITE, dotted_rrect, fit, font, hba
 from .mac_collect import MacSample
 from .modes import Ctx, grid
 from . import modes_media
-from .modes_common import footer, source_tag
+from .modes_common import footer, performance_source_control, source_tag
 from .widgets import HDR, _label, _value, arrow, panel_tile
 
 
@@ -263,7 +263,8 @@ def performance(ctx: Ctx) -> Image.Image:
     if s is None:
         d.text((W // 2, H // 2), "Mac data unavailable", font=font(44, "light"), fill=MID, anchor="mm")
         return img
-    source_tag(d, ctx, "Mac")
+    if not ctx.perf_sources_available:
+        source_tag(d, ctx, "Mac")
 
     if ctx.landscape:
         c = grid(W, H, 4, [1, 1, 1, 1])
@@ -290,4 +291,5 @@ def performance(ctx: Ctx) -> Image.Image:
                f"{now.strftime('%A')}  ·  {now.strftime('%b')} {now.day}")
     panel_net_total(d, p["net"], s)
     footer(d, ctx)
+    performance_source_control(d, ctx)
     return img

@@ -81,6 +81,16 @@ def _button(d, box, label, sub="", *, filled=False, size=44):
         d.text((cx, cy + 34), sub, font=font(26, "regular"), fill=WHITE if filled else DARK, anchor="mm")
 
 
+# The PC button follows the link: the menu picture carries "reconnect"; the Kindle paints one of the others over it (a small piece,
+# menu/btn-<state>.<orientation>[-f].x<X>.y<Y>.png, at panel pixels X,Y) and does what that label says. kindle/inkdock/inkdock.sh
+# picks the state when the menu opens (menu_btn_state).
+PC_BUTTON = {
+    "reconnect": ("Reconnect PC", "look for the PC now"),   # the PC is not answering, or this is the Mac's view
+    "back": ("Back to dashboard", "leave the PC screen"),   # the PC screen mirror is up
+    "pcscreen": ("PC screen", "mirror the PC's display"),   # the PC is answering: the button opens its screen
+}
+
+
 def render(landscape: bool, step: int, airplane: bool, flip: bool = False) -> bytes:
     W, H = (1448, 1072) if landscape else (1072, 1448)
     img, d = new_canvas(W, H)
@@ -108,7 +118,7 @@ def render(landscape: bool, step: int, airplane: bool, flip: bool = False) -> by
     _button(d, g["airplane"], "Airplane mode", "ON  -  Wi-Fi off" if airplane else "OFF", filled=airplane, size=38)
     _button(d, g["refresh"], "Refresh", "reload + clear screen", size=42)
     _button(d, g["rotate"], "Rotate", "landscape / portrait", size=42)
-    _button(d, g["reconnect"], "Reconnect PC", "retry the link now", size=40)
+    _button(d, g["reconnect"], *PC_BUTTON["reconnect"], size=40)
     _button(d, g["files"], "USB drive", "access files", size=42)
     _button(d, g["exit"], "Exit", "back to Home", size=42)
     _button(d, g["flip"], "Flip 180°", size=42)
@@ -117,6 +127,23 @@ def render(landscape: bool, step: int, airplane: bool, flip: bool = False) -> by
     foot = "hold two fingers for 3 s: PC screen mirror  ·  hold one finger for 7 s to exit"
     d.text((W // 2, H - 44), foot, font=font(24, "regular"), fill=MID, anchor="mm")
     return finish(img, flip)
+
+
+def render_pc_button(state: str, landscape: bool, flip: bool = False) -> tuple[bytes, int, int]:
+    """The PC button alone, as it sits in the finished (rotated, flipped, scaled) menu picture: (png, x, y) in panel pixels."""
+    W, H = (1448, 1072) if landscape else (1072, 1448)
+    box = _grid(landscape)["reconnect"]
+    img, d = new_canvas(W, H)
+    _button(d, box, *PC_BUTTON[state], size=40)
+    mask, md = new_canvas(W, H)
+    md.rectangle(box, fill=BLACK)
+    full = Image.open(io.BytesIO(finish(img, flip))).convert("L")
+    where = Image.open(io.BytesIO(finish(mask, flip))).convert("L").point(lambda v: 255 if v < 250 else 0).getbbox()
+    x0, y0, x1, y1 = where
+    x0, y0, x1, y1 = max(0, x0 - 2), max(0, y0 - 2), min(full.width, x1 + 2), min(full.height, y1 + 2)
+    buf = io.BytesIO()
+    full.crop((x0, y0, x1, y1)).save(buf, format="PNG", compress_level=9)
+    return buf.getvalue(), x0, y0
 
 
 def render_waiting(landscape: bool, flip: bool = False) -> bytes:
@@ -144,6 +171,7 @@ def render_lost(landscape: bool, flip: bool = False) -> bytes:
 HOPS = {   # shown while one dashboard hands over to another (the screen mirror's hop): the stock UI stays frozen behind it
     "pc": ("Opening the PC screen", "Connecting to the PC over Tailscale", "This takes 5 to 30 seconds."),
     "back": ("Back to the dashboard", "Reconnecting to the Mac", "One moment."),
+    "wireless": ("Continuing over Wi-Fi", "No computer on the cable: reaching it over Tailscale", "This takes 5 to 30 seconds."),
 }
 
 
@@ -175,6 +203,13 @@ def write_assets(out: Path) -> list[Path]:
             p = menu / f"lost.{name}{'-f' if flip else ''}.png"
             p.write_bytes(render_lost(landscape, flip))
             written.append(p)
+            for state in PC_BUTTON:
+                if state == "reconnect":
+                    continue   # already in the menu picture
+                png, x, y = render_pc_button(state, landscape, flip)
+                p = menu / f"btn-{state}.{name}{'-f' if flip else ''}.x{x}.y{y}.png"
+                p.write_bytes(png)
+                written.append(p)
             for kind in HOPS:
                 p = menu / f"hop-{kind}.{name}{'-f' if flip else ''}.png"
                 p.write_bytes(render_hop(kind, landscape, flip))

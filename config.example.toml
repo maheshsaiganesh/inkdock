@@ -69,13 +69,24 @@ auto_pause_seconds = 900     # manual Kindle taps pause auto selection for 15 mi
 # enabled = true             # default: true on Windows, false on a Mac. false: the view shows a notice and the display is never captured
 # invert = "auto"            # "auto" turns a dark theme into dark-on-white (judged on the whole display); true / false to force
 # zoom = 2                   # a tap in the middle zooms this many times around the finger (another tap zooms out); 1.25..4
-# min_interval = 2           # seconds: the Kindle is told about a change at most this often (e-ink + battery)
+# min_interval = 0.3         # seconds: the Kindle is told about a change at most this often (e-ink + battery)
 # noise = 6                  # changed thumbnail pixels ignored (a blinking text cursor); 0 = every change
-# poll = 1                   # seconds a capture is reused while the Kindle waits for a change
+# poll = 0.4                 # longest a capture is reused while the Kindle waits for a change (0.25..10; quicker = more CPU while mirroring)
+# stream = true              # a Kindle with a new enough script gets the mirror as a live stream of changed rectangles; false: pictures only
+# settle = 0.6               # seconds still before the stream repaints what it painted in black and white in the full 16 greys
 # sharpen = true
 # contrast = true           # levels (darkest -> black, the page background -> paper white) + mid-tone curve
 # color = 1                  # colour as extra ink, per hue, so equally light colours become different greys; 0 = lightness only, up to 2
 # dither = true              # ordered dither to the 16 greys: photos/gradients keep their tones instead of banding
+
+[presence]                   # Rest the Kindle while nobody is at the computers: slower repaints, frontlight down, no cleanup flashes.
+enabled = true               # keyboard/mouse idle time on this computer (Windows and macOS), a touch on the Kindle, a game rendering,
+away_after = 300             # and the other computer's idle time through the synced folder all count as someone being there.
+sleep_after = 1800           # seconds without any of those before "away", then "sleep"
+away_refresh = 300           # seconds between pictures while away / asleep (the Kindle wakes within seconds when someone is back)
+sleep_refresh = 1800
+share = true                 # write this computer's "last active" time to the synced folder (presence-<pc|mac>.json) and read the other's
+media_counts = true          # music playing here counts as someone being around (the now-playing card keeps following it)
 
 [prerender]
 enabled = true               # keep the views you may tap to next rendered in the background (from cached data: no extra API calls)
@@ -120,6 +131,10 @@ enabled = true
 prefer = ["spotify", "chrome", "msedge"]
 show_art = true
 
+[codex]
+enabled = true                 # include active local Codex sessions in the shared Claude task view
+# dir = "~/.codex"             # optional alternate Codex home; session files only, no account/auth data
+
 [server]
 bind = "127.0.0.1"          # a LAN/USB-link address ONLY together with TLS (below)
 port = 8443
@@ -144,17 +159,19 @@ auto_eject = true
 # authkey_file = "secrets/tailscale-authkey"   # single-use, tagged auth key for the Kindle's first sign-in (git-ignored)
 # kindle_name = "inkdock"
 
-# PC-primary combined Performance screen. Enable this on BOTH the PC and Mac with the same, separate peer token.
-# Only the PC sets `host`; it lazily asks the Mac for a tiny cached CPU/memory/temperature/battery summary while Performance is visible.
-# The Kindle never sees this token and continues to fetch one normal frame from the PC.
+# Two computers (a PC and a Mac) working as one (docs/CONFIGURATION.md, "Two computers"). Enable this on BOTH, with the same peer token,
+# over Tailscale ([tailnet] enabled on both). Whichever computer the Kindle reaches then draws Performance from either one, and a PC
+# reads Calendar and Reminders straight from the Mac (the synced snapshot stays the fallback). The Kindle never sees this token.
 # [peer]
 # enabled = true
-# host = "100.x.y.z"                 # optional PC override: needed only if your tailnet has more than one Mac; leave blank on the Mac
-# token_file = "secrets/peer-token"  # create once, securely copy to the other host; NOT the Kindle bearer token
-# cert = "secrets/wired/server.pem"  # peer verifies the existing pinned server certificate
-# poll_seconds = 30
-# battery_poll_seconds = 60
-# stale_seconds = 90
+# host = "100.x.y.z"                 # optional: only needed if your tailnet has more than one computer of the other kind
+# token_file = "secrets/peer-token"  # create once (python -m inkdock peer-token), copy securely to the other computer; NOT the Kindle token
+# cert = "secrets/wired/server.pem"  # the other computer is checked against the same pinned certificate
+
+# Which computer Performance shows: auto (the one running a game, otherwise the one you used last), pc, or mac.
+# On the Kindle, when both computers have fresh stats, the Performance view shows PC and Mac buttons for a 20-minute override.
+# [performance]
+# source = "auto"
 
 # The cloud-synced folder shared between computers. Unset: the folder holding [calendar] snapshot is used.
 # [sync]
