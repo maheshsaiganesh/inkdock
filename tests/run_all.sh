@@ -34,4 +34,13 @@ echo "##### Kindle: auto watcher";                for g in A B C D E; do grep -E
 echo "##### privacy guard on tracked files";      cat "$OUT/privacy.log"
 for n in host gestures watcherA watcherB watcherC watcherD watcherE privacy; do [ "$(cat "$OUT/$n.rc" 2>/dev/null)" = 0 ] || fail=1; done
 [ "$fail" -eq 0 ] && echo "ALL TESTS PASSED" || echo "SOMETHING FAILED"
+# What just passed: the git tree of exactly the files tested (tracked or not, ignored ones aside) and when, in .cache/tests-passed,
+# so a release step can skip running the same tests on the same files again. A failed run removes it.
+rm -f "$P/.cache/tests-passed"
+if [ "$fail" -eq 0 ] && git -C "$P" rev-parse --git-dir >/dev/null 2>&1; then
+    idx="$(mktemp -u)"
+    tree="$(cd "$P" && GIT_INDEX_FILE="$idx" git add -A . 2>/dev/null && GIT_INDEX_FILE="$idx" git write-tree 2>/dev/null)"
+    rm -f "$idx"
+    [ -n "$tree" ] && mkdir -p "$P/.cache" && echo "$tree $(date +%s)" > "$P/.cache/tests-passed"
+fi
 exit "$fail"
