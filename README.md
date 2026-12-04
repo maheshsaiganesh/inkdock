@@ -87,7 +87,8 @@ Click one to open it; its clip plays when it opens.
 <br>
 
 The task, its plan step, your plan usage and your other sessions. When Claude asks permission to run something, the command
-appears on the Kindle and you answer it there. Nothing is ever allowed on its own. Set up with `python -m inkdock claude-setup`.
+appears on the Kindle and you answer it there. Nothing is ever allowed on its own. A long task, reply or command scrolls: drag up or
+down on it. Codex tasks show in the same view. Set up with `python -m inkdock claude-setup`.
 
 <img src="docs/media/claude.gif" width="820" alt="Claude Code asks permission to run a command; tapping Allow answers it">
 </details>

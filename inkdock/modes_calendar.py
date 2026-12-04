@@ -8,7 +8,7 @@ from PIL import Image
 
 from . import weather as wx
 from .calendar_src import Event, Reminder, events_by_day, sort_reminders
-from .canvas import BLACK, DARK, LIGHT, MID, PALE, WHITE, dotted_line, fit, font, new_canvas, tw
+from .canvas import BLACK, DARK, LIGHT, MID, PALE, WHITE, dotted_line, fit, font, new_canvas, tw, RULE
 from .icons import draw_icon
 from .modes import Ctx, M, fmt_time
 from .modes_common import footer, section, temp_unit, unavailable
@@ -178,7 +178,7 @@ def _reminder_panel(d, x, y, w, max_y, rems: list[Reminder], ctx: Ctx, cols: int
     for c, col in enumerate(columns):
         cx = x + c * (colw + gap)
         if c:
-            d.line([cx - gap // 2, y, cx - gap // 2, max_y], fill=LIGHT, width=1)
+            d.line([cx - gap // 2, y, cx - gap // 2, max_y], fill=RULE, width=1)
         cy = y
         for ln in col:
             if ln[0] == "head":
@@ -186,7 +186,7 @@ def _reminder_panel(d, x, y, w, max_y, rems: list[Reminder], ctx: Ctx, cols: int
                 if cy > y:
                     cy += 8                       # air between groups
                 d.text((cx, cy), label, font=font(19, "medium"), fill=MID)
-                dotted_line(d, (cx + tw(d, label, font(19, "medium")) + 14, cy + 13), (cx + colw, cy + 13), fill=LIGHT)
+                dotted_line(d, (cx + tw(d, label, font(19, "medium")) + 14, cy + 13), (cx + colw, cy + 13), fill=RULE)
             elif ln[0] == "row":
                 r = ln[1]
                 when, pill = _rem_when(r, today, ctx.h24)
@@ -310,7 +310,7 @@ def week(ctx: Ctx) -> Image.Image:
                        font=font(20, "regular"), fill=fg if is_today else DARK, anchor="mm")
                 draw_icon(d, wd.kind, (box[0] + box[2]) // 2, M + 190, 70)
             if i:
-                dotted_line(d, (x0, M + 230), (x0, H - M), fill=LIGHT)
+                dotted_line(d, (x0, M + 230), (x0, H - M), fill=RULE)
             day_events(x0 + 12, M + 240, int(cw - 24), H - M, day)
     else:
         rows = 7
@@ -332,7 +332,7 @@ def week(ctx: Ctx) -> Image.Image:
                 draw_icon(d, wd.kind, cx, ry + rh // 2 - 6, 70)
                 d.text((cx + 46, ry + rh // 2 - 20), wx.temp(wd.hi_c, temp_unit(ctx)), font=font(28, "medium"), fill=BLACK, anchor="lm")
                 d.text((cx + 46, ry + rh // 2 + 16), wx.temp(wd.lo_c, temp_unit(ctx)), font=font(24), fill=MID, anchor="lm")
-            dotted_line(d, (M, ry + rh), (W - M, ry + rh), fill=LIGHT)
+            dotted_line(d, (M, ry + rh), (W - M, ry + rh), fill=RULE)
     footer(d, ctx)
     return img
 
@@ -383,7 +383,7 @@ def timeline(d, box, evs: list[Event], ctx: Ctx, day: date, h0: int, h1: int) ->
     for h in range(h0, h1 + 1):
         y = int(y0 + (h - h0) * hh)
         d.text((x0, y), _hour_label(h, ctx.h24), font=font(20, "regular"), fill=DARK, anchor="lm")
-        dotted_line(d, (lx, y), (x1, y), fill=LIGHT)
+        dotted_line(d, (lx, y), (x1, y), fill=RULE)
     tz = ctx.now.tzinfo
     base = datetime.combine(day, datetime.min.time(), tz)
 
@@ -429,7 +429,7 @@ def _day_side(d, x, y, w, max_y, ctx: Ctx, today: date, rems: list[Reminder]) ->
                 d.text((x + 4, y + 2), fit(d, a.title, font(26, "regular"), w - 8), font=font(26, "regular"), fill=MID if a.due < ctx.now and not a.all_day else BLACK)
                 d.text((x + 4, y + 38), fit(d, "  ·  ".join(p for p in (a.course, t) if p), font(20), w - 8), font=font(20), fill=DARK)
                 y += row
-                dotted_line(d, (x + 4, y - 12), (x + w, y - 12), fill=LIGHT)
+                dotted_line(d, (x + 4, y - 12), (x + w, y - 12), fill=RULE)
             if len(items) > len(shown):
                 d.text((x + 4, y), f"+ {len(items) - len(shown)} more", font=font(22), fill=DARK)
                 y += 34
@@ -505,7 +505,7 @@ def day(ctx: Ctx) -> Image.Image:
         tw_ = int((W - 2 * M) * 0.64)
         timeline(d, (M, y + 12, M + tw_, H - M), timed, ctx, today, h0, h1)
         rx = M + tw_ + 50
-        d.line([rx - 25, y, rx - 25, H - M], fill=LIGHT, width=1)
+        d.line([rx - 25, y, rx - 25, H - M], fill=RULE, width=1)
         _day_side(d, rx, y, W - M - rx, H - M - 10, ctx, today, rems)
     else:
         side_h = int((H - y) * 0.36)

@@ -186,6 +186,8 @@ class Hub:
         xcfg = cfg.get("codex", {})
         self.codex = codex_state.CodexState(config.resolve(xcfg["dir"]) if xcfg.get("dir") else None)
         self.task_provider = "claude"
+        self.task_scroll = {"title": 0, "reading": 0}   # Claude view: how far each too-long section is scrolled (lines / px)
+        self._task_scroll_for = ""                       # what that belongs to: a new task, reply or request starts at the top
         self.watch_max = WATCH_MAX
         # Nobody at either computer for a while: the Kindle rests (slow repaints, frontlight down, no cleanup flashes); see presence.py
         self.presence = presence_src.Presence(cfg, host=self.host, sync_dir=lambda: syncdir.folder(self.cfg),
@@ -751,7 +753,8 @@ class Hub:
             chosen = claude if provider == "claude" else codex_state.CodexState.as_claude_snapshot(codex)
             if chosen is not None:
                 chosen.task_switch = both
-            return Ctx(self.cfg, now, landscape, claude=chosen, task_provider=provider, task_switch=both)
+            return Ctx(self.cfg, now, landscape, claude=chosen, task_provider=provider, task_switch=both,
+                       task_scroll=self._scroll_for(chosen, provider))
         if mode == "screen":
             return Ctx(self.cfg, now, landscape, screen=self.screen)
         if self.mock:
@@ -1101,6 +1104,46 @@ class Hub:
         source, raw = (self.claude, claude) if provider == "claude" else (self.codex, codex)
         return snap, raw, provider, both, source.display_key(raw)
 
+    @staticmethod
+    def _page_owner(snap, provider: str) -> str:
+        """What the Claude view's scroll positions belong to: the session, its task, its reply and the request on screen."""
+        f = snap.focus if snap is not None else None
+        bits = [provider]
+        if f is not None:
+            bits += [f.sid, f.prompt, f.message, len(f.reply or []), sum(len(p) for p in (f.reply or []))]
+        bits += [r.rid for r in (snap.mine if snap is not None else [])]
+        return repr(bits)
+
+    def _scroll_for(self, snap, provider: str) -> dict:
+        """The scroll positions for `snap`; back to the top of each section when the content changed."""
+        owner = self._page_owner(snap, provider)
+        if owner != self._task_scroll_for:
+            self._task_scroll_for = owner
+            self.task_scroll = {"title": 0, "reading": 0}
+        return dict(self.task_scroll)
+
+    def claude_scroll(self, landscape: bool, tx: int, ty: int, dy: int) -> str:
+        """A vertical drag on the Kindle that started at (tx, ty) and moved dy (per-mille of the screen height): the section under
+        its start follows the finger (drag up = read further down), clamped at both ends. "miss" if it did not start on one."""
+        snap, _raw, provider, both, _key = self._task_display()
+        section = modes_claude.scroll_at(snap, landscape, tx, ty, both)
+        if section is None:
+            self.tap_result.value = "miss"
+            return "miss"
+        lim = modes_claude.scroll_limits(snap, landscape, both)
+        cur = self._scroll_for(snap, provider)
+        px = -dy * (1072 if landscape else 1448) // 1000
+        if section == "title":
+            step = lim["title_step"]
+            lines = (abs(px) + step // 2) // step or 1
+            new = cur["title"] + (lines if px > 0 else -lines)
+        else:
+            new = cur["reading"] + px
+        self.task_scroll = {**cur, section: max(0, min(new, lim[section]))}
+        self.invalidate()
+        self.tap_result.value = "hit"
+        return "hit"
+
     def _claude_takeover(self, snap) -> bool:
         return bool(snap.pending) or bool(snap.answered and time.time() - snap.answered[2] < claude_state.ANSWER_SHOWN)
 
@@ -1297,7 +1340,9 @@ class Hub:
             self.bus_tap(landscape, *tap)
         if effective == "calendar" and tap is not None:
             self.cal_tap(landscape, *tap)
-        if effective == "claude" and tap is not None:
+        if effective == "claude" and tap is not None and gesture is not None and gesture[0] == "m":
+            self.claude_scroll(landscape, tap[0], tap[1], gesture[2])   # a vertical drag on the task or the reply: scroll it
+        elif effective == "claude" and tap is not None:
             self.claude_tap(landscape, *tap)
         if effective == "performance" and tap is not None:
             self.performance_source_tap(landscape, *tap)
@@ -1317,7 +1362,8 @@ class Hub:
             key = (f"screen|{self.screen.render_key()}", landscape, flip)
         if effective == "claude":
             snap, _raw, provider, both, display_key = self._task_display()
-            key = (f"claude|{provider}|{display_key}|{int(both)}", landscape, flip)
+            sc = self._scroll_for(snap, provider)
+            key = (f"claude|{provider}|{display_key}|{int(both)}|{sc['title']}.{sc['reading']}", landscape, flip)
             if not preview:
                 if provider == "claude":
                     self.claude.shown_rid[landscape] = snap.mine[0].rid if snap and snap.mine and snap.mine[0].buttons else None

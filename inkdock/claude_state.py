@@ -102,7 +102,10 @@ _DROP_BLOCKS = re.compile(r"<(task-notification|ide_[a-z_]+|system-reminder|comm
 _TAGS = re.compile(r"</?[a-zA-Z][\w:-]*(\s[^<>]*)?>")
 
 
-def clean_paragraphs(s: str, limit: int = 1500) -> list[str]:
+READ_LIMIT = 6000   # characters of a reply kept for the reading panel: about 8 pages there (it pages; it no longer cuts the end)
+
+
+def clean_paragraphs(s: str, limit: int = READ_LIMIT) -> list[str]:
     """Claude's message for the reading panel: every paragraph cleaned like clean_text, at most `limit` characters in all.
     Code blocks and tables are dropped (they say little on a small screen); list items stay one paragraph each."""
     s = _DROP_BLOCKS.sub(" ", str(s or ""))
@@ -294,7 +297,7 @@ class ClaudeState:
     def _session(self, d: dict) -> Session:
         s = Session(sid=str(d.get("sid", "")), project=str(d.get("project", "")), host=str(d.get("host", "")), app=str(d.get("app", "")),
                     state=str(d.get("state", "idle")), last=float(d.get("last", 0) or 0), started=float(d.get("started", 0) or 0),
-                    prompt=clean_text(d.get("prompt", ""))[:600], message=clean_text(d.get("message", ""), first_paragraph=True)[:600], reply=clean_paragraphs(d.get("message", "")),
+                    prompt=clean_text(d.get("prompt", ""))[:1200], message=clean_text(d.get("message", ""), first_paragraph=True)[:600], reply=clean_paragraphs(d.get("message", "")),
                     todos=[t for t in d.get("todos", []) if isinstance(t, dict)], step_since=float(d.get("step_since", 0) or 0),
                     tools=int(d.get("tools", 0) or 0), model=str(d.get("model", "")),
                     tests=d.get("tests") if isinstance(d.get("tests"), dict) else None,

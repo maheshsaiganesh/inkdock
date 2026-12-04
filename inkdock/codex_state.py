@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .claude_state import clean_paragraphs
+from .claude_state import READ_LIMIT, clean_paragraphs
 
 ACTIVE_SECONDS = 15 * 60
 READ_CAP = 4 * 1024 * 1024
@@ -129,7 +129,7 @@ class CodexState:
                     actions += 1
         started = task_start or started or mtime
         state = "working" if working else ("your_turn" if reply_text else "idle")
-        reply = clean_paragraphs(reply_text, limit=1500) if reply_text else []
+        reply = clean_paragraphs(reply_text, limit=READ_LIMIT) if reply_text else []
         return Snapshot(sid, _project(cwd), model[:64], state, mtime, started, prompt[:1200], reply, actions)
 
     def display_key(self, snap: Snapshot | None) -> str:

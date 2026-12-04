@@ -16,8 +16,16 @@ run() {  # $1 name, then the command; exit code to $OUT/$1.rc
 }
 run host     "$PY" -X faulthandler -m unittest discover -s "$HERE" -p "test_host.py"
 run gestures bash "$HERE/kindle/test_gestures_menu.sh"
-# the auto watcher's scenarios wait in real time, so its five independent groups run side by side too
-for g in A B C D E; do run "watcher$g" env GROUP=$g bash "$HERE/kindle/test_auto_watcher.sh"; done
+# The auto watcher's scenarios wait in real time, so its five independent groups run side by side too (about 70 s instead of 5 min).
+# Not on Windows: Git Bash starts processes slowly, and seven suites at once there ran the scenarios' time windows out. There the
+# groups run one after another in a single job, as before (WATCHER_SERIAL=1 does the same anywhere).
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) WATCHER_SERIAL="${WATCHER_SERIAL:-1}" ;; esac
+if [ "${WATCHER_SERIAL:-0}" = 1 ]; then
+    run watcherA bash -c 'for g in A B C D E; do GROUP=$g bash "$0" || exit 1; done' "$HERE/kindle/test_auto_watcher.sh"
+    for g in B C D E; do echo 0 > "$OUT/watcher$g.rc"; : > "$OUT/watcher$g.log"; done
+else
+    for g in A B C D E; do run "watcher$g" env GROUP=$g bash "$HERE/kindle/test_auto_watcher.sh"; done
+fi
 run privacy  "$PY" "$P/scripts/privacy_check.py" --all
 wait
 echo "##### host (python)";                       cat "$OUT/host.log"
