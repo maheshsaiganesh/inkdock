@@ -22,6 +22,7 @@ HERE = Path(__file__).parent
 STORE = config.ROOT / ".cache" / "gui-overrides.json" if hasattr(config, "ROOT") else HERE.parent / ".cache" / "gui-overrides.json"
 TOKEN_FILE = config.ROOT / "secrets" / "gui-token"
 T0 = time.time()
+from .hub import LEGACY_MODES  # noqa: E402  (old request names, e.g. month: never a tab of their own)
 HIDDEN_MODES = {"clock", "nowplaying", "day", "week", "agenda", "assignments"}   # the clocks are used by auto mode itself; the calendar views live inside "calendar"
 
 # The panel is a convenience editor for a Kindle deliberately mounted as a USB
@@ -440,7 +441,7 @@ def status(hub, ip: str) -> dict:
                       "pid": os.getpid()},
            "last_request": ({"age_s": int(time.time() - lr[0]), "asked": lr[1], "showing": lr[2], "landscape": lr[3], "flip": lr[4]} if lr else None),
            "sources": {k: (int(time.monotonic() - v) if v else None) for k, v in hub._last.items()},
-           "cal_view": hub.cal_view, "bus_configured": hub.bus_client is not None, "modes": [m for m in hub.modes if m != "auto" and m not in HIDDEN_MODES]}
+           "cal_view": hub.cal_view, "bus_configured": hub.bus_client is not None, "modes": [m for m in hub.modes if m != "auto" and m not in HIDDEN_MODES and m not in LEGACY_MODES]}
     pin = getattr(hub, "pinned", None)
     if pin and pin[1] > time.monotonic():
         out["pinned"] = {"mode": pin[0], "left_s": int(pin[1] - time.monotonic())}
@@ -449,6 +450,9 @@ def status(hub, ip: str) -> dict:
     pres = getattr(hub, "presence", None)
     if pres is not None:   # resting: what the Kindle was last told, and how long nobody has been around
         out["rest"] = {"enabled": bool(pres.enabled()), "state": getattr(hub, "rest_shown", "") or "", "idle_s": int(pres.idle())}
+    comps = hub.computers() if callable(getattr(hub, "computers", None)) else None
+    if comps:   # what the Kindle's PC / Mac row shows: this computer, and whether the other one answers
+        out["computers"] = {"this": hub.host, **{k: bool(v) for k, v in comps.items()}}
     pl = getattr(hub, "peer", None)
     if pl is not None and getattr(pl, "enabled", False):   # the other computer ([peer]): when its stats last arrived
         smp = getattr(pl, "_sample", None)

@@ -1065,7 +1065,11 @@ class Hub:
 
     # -- bus view: tapping a stop on the map ---------------------------------------------
     # -- the Kindle's carousel (which views the tap-left/right cycle visits, in what order): edited in the control panel -------------------
-    CAROUSEL_ALL = ("auto", "performance", "weather", "bus", "calendar")
+    # Every view the Kindle script accepts in its carousel (inkdock.sh checks X-InkDock-Carousel against the same list). Claude / Codex
+    # switched on is always in the cycle; off, it is still put after Auto while an agent is working. Reminders / Week / Day are the
+    # Calendar tab's views on their own. The ones added later start switched off, so an existing carousel stays as it was.
+    CAROUSEL_ALL = ("auto", "performance", "weather", "bus", "calendar", "claude", "agenda", "week", "day")
+    CAROUSEL_DEFAULT_ON = ("auto", "performance", "weather", "bus", "calendar")
 
     def carousel_items(self) -> list[dict]:
         """Every selectable view in the saved order, each with whether it is on. Unknown/missing entries are repaired."""
@@ -1073,7 +1077,7 @@ class Hub:
         order = [m for m in c.get("order", []) if m in self.CAROUSEL_ALL]
         order += [m for m in self.CAROUSEL_ALL if m not in order]
         on = c.get("enabled")
-        on = set(self.CAROUSEL_ALL) if on is None else {m for m in on if m in self.CAROUSEL_ALL}
+        on = set(self.CAROUSEL_DEFAULT_ON) if on is None else {m for m in on if m in self.CAROUSEL_ALL}
         return [{"id": m, "enabled": m in on} for m in order]
 
     def carousel(self) -> list[str]:
@@ -1081,6 +1085,8 @@ class Hub:
         out = [i["id"] for i in self.carousel_items() if i["enabled"]]
         if self.bus_client is None and not self.mock:
             out = [m for m in out if m != "bus"]          # the bus view needs [bus] in config.toml
+        if "claude" in out and not self.claude_live() and not bool(self.cfg.get("codex", {}).get("enabled", True)):
+            out = [m for m in out if m != "claude"]       # both agents switched off in the panel: nothing to show there
         snap = self._claude_snap()
         if snap is not None and snap.active and "claude" not in out:   # only while Claude Code is being worked with here
             out.insert(out.index("auto") + 1 if "auto" in out else 0, "claude")

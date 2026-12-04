@@ -3284,6 +3284,52 @@ class PresenceRest(unittest.TestCase):
             self.assertIsNone(get("").getheader("X-InkDock-Rest"))
         finally:
             httpd.shutdown(); httpd.server_close()
+class CarouselChoicesTest(unittest.TestCase):
+    """The panel's Carousel offers every view the Kindle accepts; the later ones start off so a saved carousel stays as it was."""
+
+    def _hub(self, carousel=None):
+        from inkdock.hub import Hub
+        from inkdock import config
+        cfg = config.load(ROOT / "config.example.toml")
+        if carousel is not None:
+            cfg["carousel"] = carousel
+        return Hub(cfg, use_mock=True, host="mac")
+
+    def test_every_view_the_kindle_accepts_is_offered(self):
+        from inkdock.hub import Hub
+        script = (ROOT / "kindle/inkdock/inkdock.sh").read_text(encoding="utf-8")
+        accepted = re.search(r'case "\$cr_m" in ([a-z|]+)\)', script).group(1).split("|")
+        self.assertEqual(set(Hub.CAROUSEL_ALL), set(accepted))            # nothing offered the Kindle would refuse, nothing missing
+        h = self._hub()
+        items = {i["id"]: i["enabled"] for i in h.carousel_items()}
+        self.assertEqual({m for m, on in items.items() if on}, set(Hub.CAROUSEL_DEFAULT_ON))
+        self.assertFalse(items["claude"] or items["agenda"] or items["week"] or items["day"])
+
+    def test_claude_on_is_always_there_off_only_while_working(self):
+        h = self._hub({"order": ["auto", "claude", "performance", "weather"], "enabled": ["auto", "claude", "performance", "weather"]})
+        h._claude_snap = lambda: None; h._codex_snap = lambda: None
+        self.assertEqual(h.carousel()[:2], ["auto", "claude"])           # on: kept where it was put, even with no agent working
+        h.cfg["carousel"]["enabled"] = ["auto", "performance", "weather"]
+        self.assertNotIn("claude", h.carousel())                           # off and nobody working: not in the cycle
+        h.cfg["claude"] = {"enabled": False}; h.cfg["codex"] = {"enabled": False}; h.claude_enabled = False
+        h.cfg["carousel"]["enabled"] = ["auto", "claude", "weather"]
+        self.assertNotIn("claude", h.carousel())                           # both agents switched off: nothing to show there
+
+    def test_a_saved_carousel_from_before_keeps_its_choice(self):
+        h = self._hub({"order": ["weather", "auto"], "enabled": ["weather", "auto"]})
+        self.assertEqual(h.carousel(), ["weather", "auto"])
+        ids = [i["id"] for i in h.carousel_items()]
+        self.assertEqual(ids[:2], ["weather", "auto"])
+        self.assertIn("claude", ids)                                       # offered, switched off
+
+    def test_the_legacy_month_name_is_not_a_preview_tab(self):
+        from inkdock import gui
+        h = self._hub()
+        st = gui.status(h, "192.168.15.200")
+        self.assertNotIn("month", st["modes"]); self.assertIn("calendar", st["modes"])
+        self.assertEqual(st["computers"]["this"], "mac")
+
+
 class ComputersTest(unittest.TestCase):
     """Which computers the Kindle can switch to (Control Center PC / Mac): this one, and the other one if it answered a ping lately."""
 
