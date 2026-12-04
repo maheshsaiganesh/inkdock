@@ -1,7 +1,9 @@
 name: release
 
 # Push a version tag (git tag v1.1.0 && git push origin v1.1.0) and this publishes a GitHub release for it, with the notes taken
-# from that version's section of CHANGELOG.md. GitHub attaches the source code (.zip and .tar.gz) to every release by itself.
+# from that version's section of CHANGELOG.md. GitHub attaches the source code (.zip and .tar.gz) to every release by itself; this adds
+# the Kindle side as a KPM package (inkdock_<version>_<platforms>.kpkg, built by scripts/make-kpkg.sh) and its SHA-256, the file that is
+# submitted to the KindleModding package repository (see docs/KPM.md).
 on:
   push:
     tags: ["v*.*.*"]
@@ -25,7 +27,15 @@ jobs:
           if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no '## [$ver]' section"; exit 1; fi
           grep -q "^__version__ = \"$ver\"" inkdock/__init__.py || { echo "::error::inkdock/__init__.py __version__ is not $ver"; exit 1; }
           cat notes.md
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Build the KPM package (Kindle side)
+        shell: bash
+        run: |
+          bash scripts/make-kpkg.sh dist/kpm
+          cd dist/kpm && sha256sum *.kpkg > SHA256SUMS && cat SHA256SUMS
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "InkDock ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" --title "InkDock ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag dist/kpm/*.kpkg dist/kpm/SHA256SUMS

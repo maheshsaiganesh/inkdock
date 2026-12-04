@@ -71,6 +71,9 @@ What you get:
    drive. On a Mac, use Finder or `cp -X` (no `._` files).
 3. **Eject** the Kindle (Finder ⏏ / Windows "Eject"), and leave it plugged in.
 
+> **KPM:** if the Kindle has [KPM](https://kindlemodding.org/kindle-dev/kpm/), you can install the **InkDock** package from it as well.
+> It keeps the Kindle client and the library entry up to date; the pairing files above still come from the computer. See [KPM.md](KPM.md).
+
 ## 3. One-time network setup for the cable
 
 The dashboard turns the Kindle's USB port into a tiny private network: the Kindle is `192.168.15.244` and your computer is
@@ -145,7 +148,8 @@ does that copy safely. `scripts/update.sh` (Mac) and `scripts/update.ps1` (Windo
 
 ## Uninstall
 
-* **Kindle:** delete the `inkdock/` folder and `documents/InkDock.sh`. Nothing else on the device was changed.
+* **Kindle:** delete the `inkdock/` folder and `documents/InkDock.sh`. Nothing else on the device was changed. (Installed with KPM:
+  uninstall the InkDock package first, then delete `inkdock/`.)
 * **Mac:** `bash scripts/install-mac-autostart.sh --remove`, delete `InkDock.app`, then the project folder. Optionally reset the cable
   address: `sudo networksetup -setdhcp "RNDIS/Ethernet Gadget"`.
 * **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1 -Remove`, delete the InkDock shortcuts and the

@@ -2983,6 +2983,34 @@ class ChangedRegions(unittest.TestCase):
             httpd.shutdown(); httpd.server_close()
 
 
+class KpmPackageTest(unittest.TestCase):
+    """kindle/kpm/ is the source of the KPM package (scripts/make-kpkg.sh). Checked offline: the build itself downloads kpm-helper.py."""
+    KPM = ROOT / "kindle" / "kpm"
+
+    def test_manifest(self):
+        m = json.loads((self.KPM / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(m["manifest_version"], 2)
+        self.assertEqual(m["id"], "inkdock")
+        self.assertRegex(m["id"], r"^[a-z0-9_-]+$")
+        self.assertTrue(m["name"].strip())
+        self.assertEqual(m["dependencies"], [])
+        self.assertTrue(set(m["supported_platforms"]) <= {"kindle", "kindle5", "kindlepw2", "kindlehf"})
+        self.assertNotIn("kindle", m["supported_platforms"])   # firmware 5.x only
+
+    def test_hooks_and_scriptlet(self):
+        for name in ("install.sh", "uninstall.sh", "launch.sh", "scriptlets/InkDock.sh"):
+            text = (self.KPM / name).read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("#!/bin/sh\n"), name)
+            self.assertNotIn("\r", text, name)
+            self.assertNotRegex(text, r"mntroot|/etc/|/usr/(?!sbin/eips)", name)   # never the root filesystem
+        self.assertIn("/var/local/kmc/bin/kpm launch inkdock", (self.KPM / "scriptlets/InkDock.sh").read_text(encoding="utf-8"))
+        self.assertFalse((self.KPM / "rootfs").exists() or (self.KPM / "startup.sh").exists())   # reserved by KPM
+
+    def test_install_reads_the_client_version_format(self):
+        # install.sh compares INKDOCK_VERSION lines; the client must still carry one in the form it parses
+        self.assertRegex((ROOT / "kindle/inkdock/inkdock.sh").read_text(encoding="utf-8"), r'(?m)^INKDOCK_VERSION="\d{8}\.\d+"')
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

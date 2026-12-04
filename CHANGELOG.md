@@ -5,6 +5,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-03
+
+### Added
+- A [KPM](https://kindlemodding.org/kindle-dev/kpm/) package of the Kindle side (`scripts/make-kpkg.sh`, [docs/KPM.md](docs/KPM.md)),
+  attached to every GitHub release with its SHA-256, ready to submit to the KindleModding package repository.
+
 ## [1.0.0] - 2026-12-02
 
 First public release.
