@@ -12,7 +12,7 @@ from PIL import Image
 
 from . import assignments as src
 from .assignments import Assignment
-from .canvas import BLACK, DARK, LIGHT, MID, WHITE, brackets, fit, font, new_canvas
+from .canvas import BLACK, DARK, LIGHT, MID, WHITE, brackets, fit, font, new_canvas, RULE
 from .modes import Ctx, M, fmt_time
 from .modes_common import footer, section
 
@@ -148,7 +148,7 @@ def assignments(ctx: Ctx) -> Image.Image:
         placed, hidden = layout(rows, cols, top, bottom, reserve=MORE)
     for ci in range(1, cols):
         xd = M + ci * (cw + gap) - gap // 2
-        d.line([xd, top, xd, bottom], fill=LIGHT, width=1)
+        d.line([xd, top, xd, bottom], fill=RULE, width=1)
     for ci, y, (kind, val) in placed:
         x = M + ci * (cw + gap)
         if kind == "hdr":

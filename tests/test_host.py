@@ -2690,8 +2690,9 @@ class ClaudeView(unittest.TestCase):
         from inkdock.canvas import new_canvas, font
         msg = "First **paragraph** with `code`.\n\n- one item\n- two item\n\n```\nhidden()\n```\n\nLast paragraph."
         self.assertEqual(clean_paragraphs(msg), ["First paragraph with code.", "\u2022 one item", "\u2022 two item", "Last paragraph."])
-        self.assertTrue(clean_paragraphs("x" * 2000)[-1].endswith("\u2026"))
-        self.assertLessEqual(len(clean_paragraphs("x " * 2000)[0]), 1502)
+        self.assertTrue(clean_paragraphs("x" * 7000)[-1].endswith("\u2026"))           # READ_LIMIT (6000): pages, not a cut at 1500
+        self.assertLessEqual(len(clean_paragraphs("x " * 4000)[0]), 6002)
+        self.assertEqual(len(clean_paragraphs("x " * 1000)[0]), 1999)
         # a long word (a path) is broken across lines instead of being cut off
         _, d = new_canvas(400, 100)
         lines = modes_claude._wrap_all(d, "cd /a/very/long/path/" + "x" * 120 + " && ls", font(24), 300)
@@ -2712,6 +2713,66 @@ class ClaudeView(unittest.TestCase):
         self.assertEqual(modes_claude._reading_parts(snap, snap.focus), ("Claude's reply", [("Short.", False), ("More text.", False)]))
         snap.focus.state = "working"
         self.assertIsNone(modes_claude._reading_parts(snap, snap.focus))   # working: the usual bottom panel, nothing to read
+
+    def test_long_task_and_reply_scroll_instead_of_being_cut(self):
+        from inkdock import modes_claude
+        from inkdock.canvas import new_canvas
+        long_task = " ".join(f"word{i}" for i in range(80))
+        long_reply = [" ".join(f"line{p}-{i}" for i in range(60)) for p in range(8)]
+        self.ev("UserPromptSubmit", prompt=long_task)
+        self.hk.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": "/tmp/proj-x", "last_assistant_message": "\n\n".join(long_reply)})
+        h = self._hub()
+        h.claude._snap = None
+        snap = h.claude.snapshot()
+        d = new_canvas(8, 8)[1]
+        for land in (True, False):
+            lim = modes_claude.scroll_limits(snap, land)
+            self.assertGreater(lim["title"], 0); self.assertGreater(lim["reading"], 0)
+            L = modes_claude._layout(d, snap, land)
+            box = modes_claude._reading_box(snap, land, L)
+            lines, content, view = modes_claude.reading_lines(d, box, L["reading"][1])
+            text = " ".join(ln for ln, *_ in lines)
+            self.assertNotIn("\u2026", text)                                     # nothing is cut: the whole reply is there to scroll to
+            self.assertEqual(text.split()[-1], long_reply[-1].split()[-1])
+            self.assertGreaterEqual(lim["reading"], content - view)              # far enough to show the last line...
+            self.assertIn(lim["reading"], [y for *_, y in lines])                # ...and always at the top of a whole line
+            self.assertEqual(" ".join(L["title_lines"]).split(), long_task.split())
+            self.assertEqual(set(modes_claude.scroll_boxes(snap, land)), {"title", "reading"})
+        # a drag up on the reply scrolls it down by the finger's travel, clamped at the end; a drag down goes back, clamped at the top
+        self.assertTrue(h.hotspot("claude", True))
+        before, _r, _m = h.frame_response("claude", True)
+        x0, y0, x1, y1 = modes_claude.scroll_boxes(snap, True)["reading"]
+        start = ((x0 + x1) // 2 * 1000 // 1448, (y0 + y1) // 2 * 1000 // 1072)
+        after, _r, _m = h.frame_response("claude", True, tap=start, gesture=("m", 0, -100))
+        self.assertEqual(h.task_scroll["reading"], 100 * 1072 // 1000)
+        self.assertNotEqual(before, after)                                    # a new picture, not the cached one
+        for _ in range(3):                                                    # a few full-screen drags: stops at the end
+            h.frame_response("claude", True, tap=start, gesture=("m", 0, -1000))
+        self.assertEqual(h.task_scroll["reading"], modes_claude.scroll_limits(snap, True)["reading"])
+        for _ in range(3):
+            h.frame_response("claude", True, tap=start, gesture=("m", 0, 1000))
+        self.assertEqual(h.task_scroll["reading"], 0)
+        # the headline scrolls by whole lines; a drag that starts elsewhere scrolls nothing
+        tx0, ty0, tx1, ty1 = modes_claude.scroll_boxes(snap, True)["title"]
+        h.frame_response("claude", True, tap=((tx0 + tx1) // 2 * 1000 // 1448, (ty0 + ty1) // 2 * 1000 // 1072), gesture=("m", 0, -60))
+        self.assertEqual(h.task_scroll["title"], 1)
+        self.assertEqual(h.claude_scroll(True, 990, 5, -200), "miss")
+        self.assertEqual(h.task_scroll["title"], 1)
+        # a plain tap on the reply is no scroll (and no page turn): it stays an ordinary tap for the view
+        self.assertEqual(h.claude_tap(True, *start), "miss")
+        # a new task starts both sections at the top again
+        self.ev("UserPromptSubmit", prompt="short")
+        h.claude._snap = None
+        h.frame_response("claude", True)
+        self.assertEqual(h.task_scroll, {"title": 0, "reading": 0})
+
+    def test_short_text_fits_and_does_not_scroll(self):
+        from inkdock import mock, modes_claude
+        snap = mock.claude()
+        for land in (True, False):
+            lim = modes_claude.scroll_limits(snap, land)
+            self.assertEqual((lim["title"], lim["reading"]), (0, 0))
+            self.assertEqual(modes_claude.scroll_boxes(snap, land), {})
 
     def test_a_tap_on_another_session_shows_it_and_its_request(self):
         from inkdock import modes_claude
@@ -4734,7 +4795,8 @@ class SharedConfigRobustness(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 (Path(d) / "shared.toml").write_text(toml, encoding="utf-8")
                 (Path(d) / "config.toml").write_text(
-                    f'[calendar]\nsnapshot = "{(Path(d) / "calendar.json").as_posix()}"\n[pc]\nenabled = false\n', encoding="utf-8")
+                    f'[calendar]\nsnapshot = "{(Path(d) / "calendar.json").as_posix()}"\n[pc]\nenabled = false\n'
+                    '[presence]\nshare = false\n', encoding="utf-8")   # (the resting sampler would write presence-pc.json into d while it is removed)
                 cfg = config.load(Path(d) / "config.toml")
                 with patch.object(hub.Hub, "_fetch_weather", lambda self: None), patch.object(hub.Hub, "_fetch_cal", lambda self: None), \
                      patch.object(hub.Hub, "_fetch_bus", lambda self: None), patch.object(hub.Hub, "_fetch_assign", lambda self: None):

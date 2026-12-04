@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 from . import basemap, weather as wx
 from .bus import _angle_gap, _probe, DEAD_AFTER, STALE_AFTER, BusData, Cluster, bearing_at, clusters, compass, name_heading, plain_name, snap8, stop_headings
 from . import smart
-from .canvas import BLACK, DARK, LIGHT, MID, WHITE, dotted_rrect, fit, font, new_canvas, tw
+from .canvas import BLACK, DARK, LIGHT, MID, WHITE, dotted_rrect, fit, font, new_canvas, tw, RULE
 from .icons import draw_icon
 from .modes import GAP, M, Ctx
 from .modes_common import footer
@@ -243,7 +243,7 @@ def _arrivals(d, box, ctx: Ctx, data: BusData | None, sid: str, letter: str | No
         dx = x0 + 20 + bw + 16
         d.text((dx, cy), fit(d, a.destination, df, right - ub - tw(d, big, nf) - 20 - dx), font=df, fill=BLACK, anchor="lm")
         if i < min(n, len(items)) - 1:
-            d.line([x0 + 20, cy + row // 2, x1 - 20, cy + row // 2], fill=LIGHT, width=1)
+            d.line([x0 + 20, cy + row // 2, x1 - 20, cy + row // 2], fill=RULE, width=1)
 
 
 # ============================================================================ map
