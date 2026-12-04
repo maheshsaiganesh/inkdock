@@ -7,6 +7,7 @@ after the last performance request, so an undocked Kindle costs the host ~nothin
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import sys
 import threading
@@ -15,8 +16,8 @@ import traceback
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import (assignments as assign_src, bus as bus_src, calendar_src, canvas, claude_state, config, frames, models, mac_collect, metrics, mock, modes_assign, modes_bus, modes_cal,
-               modes_calendar, modes_claude, modes_weather, modes_perf, nowplaying, pc_collect, procs, screen as screen_src, smart, weather as wx)
+from . import (activity, assignments as assign_src, bus as bus_src, calendar_src, canvas, claude_state, codex_state, config, frames, models, mac_collect, metrics, mock, modes_assign, modes_common as modes_ui, presence as presence_src, modes_bus, modes_cal,
+               modes_calendar, modes_claude, modes_weather, modes_perf, nowplaying, pc_collect, procs, screen as screen_src, smart, syncdir, weather as wx)
 from .canvas import log
 from .modes import Ctx
 
@@ -31,7 +32,7 @@ VIEWS = {
     "week": (modes_calendar.week, 900, 60, ("cal", "weather"), False),
     "day": (modes_calendar.day, 300, 60, ("cal", "weather", "assign"), False),
     "calendar": (modes_cal.calendar, 300, 30, ("cal", "weather", "assign"), True),
-    "claude": (modes_claude.claude, 10, 60, (), False),   # cached by what it shows (claude_state.display_key), so the TTL only bounds it; 10 s when the change watch is unavailable
+    "claude": (modes_claude.claude, 10, 60, (), False),   # shared Claude/Codex view; cached by selected provider's display key
     "screen": (screen_src.view, 10, 0, (), False),   # the PC's display (two fingers held 3 s on the Kindle; never in the carousel or Auto). The change watch repaints it within ~1-3 s of a change; 10 s is the fallback
     "auto": (None, 3, 0, (), False),
 }
@@ -58,6 +59,8 @@ BATTERY_MEDIA_REFRESH = 15  # on a Mac's battery: how often a playing track is r
 PRERENDER_IDLE = 600                         # stop pre-rendering this long after the last Kindle request
 CLAUDE_PENDING_REFRESH = 10   # while a permission request is up (a Kindle with the change watch is told about changes at once anyway)
 CLAUDE_WATCH_MAX = 30         # longest a change-watch request is held open (the Kindle asks for 25 s)
+PERFORMANCE_OVERRIDE_SECONDS = 20 * 60          # a Kindle source-button choice temporarily overrides Auto for 20 minutes
+WATCH_MAX = 90                # ... allowed per request: a resting Kindle (X-InkDock-Rest) holds one longer, fewer wake-ups
 BUS_PICK_SECONDS = 40      # a tapped bus stop stays up this long unless tapped again
 BUS_PICK_REFRESH = 10      # while one is up the Kindle asks again quickly (predictions tick, and it must notice the timeout)
 PC_IDLE_STOP = 300                            # stop sampling this long after the last PC-mode request
@@ -65,10 +68,17 @@ MAC_SAMPLE_TTL = 4                            # a Mac reading costs ~0.35 s now;
 MAC_SAMPLE_STALE = 30                         # a reading older than this is not shown while a new one is taken: the request waits (as it always did)
 MAC_WARM_IDLE = 300                           # keep the Mac reading warm in the background until the Kindle has been quiet this long
 INTERACTIVE_WINDOW = 120                       # a panel pin keeps a docked wireless Kindle responsive briefly, then returns to its normal cadence
+PEER_CAL_TTL = 60                              # seconds between calendar reads while the Mac answers directly
 CLIENT_UPDATE_WINDOW = 600                     # a panel-requested client update is offered only for this short authenticated-pull window
 
 
 _POOL = None
+
+
+def _dc(cls, d: dict):
+    """A dataclass from the other computer's JSON: unknown keys are dropped (a newer peer), missing ones fail (an older one)."""
+    names = {f.name for f in dataclasses.fields(cls)}
+    return cls(**{k: v for k, v in d.items() if k in names})
 
 
 def _pool():
@@ -136,6 +146,17 @@ class Hub:
         self._media_answered = False             # True once any lookup has finished (ok or not): from then on requests never wait
         self._auto_shown: dict[tuple[bool, bool], tuple] = {}   # (landscape, flip) -> (cache key, png, when, media signature): what Auto last showed
         self._auto_media_playing = False
+        # The other computer (inkdock/peer.py): its stats for Performance, and on a PC the Mac's calendar
+        from . import peer as peer_mod
+        self.peer = peer_mod.PeerLink(cfg)
+        self.picker = activity.SourcePicker()
+        self._perf_override_lock = threading.Lock()
+        self._perf_override: tuple[str, float] | None = None   # (pc|mac, monotonic expiry); never persisted
+        self._perf_sources_available = False
+        self._perf_current = self.host
+        self.last_peer = 0.0                     # time.time() of the other computer's latest request (keeps a woken server up)
+        self._cal_from_peer = False              # the last calendar came straight from the Mac
+        self._remote_busy = False                # Performance shows the other computer's PC stats, and it is busy (game, load)
         self._auto_game = smart.GameHysteresis(float(cfg.get("smart", {}).get("gpu_threshold", 35)),
                                                 float(cfg.get("smart", {}).get("gpu_start_seconds", 30)),
                                                 float(cfg.get("smart", {}).get("game_stop_seconds", 60)))
@@ -162,7 +183,14 @@ class Hub:
         ccfg = cfg.get("claude", {})
         self.claude = claude_state.ClaudeState(config.resolve(ccfg["dir"]) if ccfg.get("dir") else None)
         self.claude_enabled = bool(ccfg.get("enabled", True))
-        self.watch_max = CLAUDE_WATCH_MAX
+        xcfg = cfg.get("codex", {})
+        self.codex = codex_state.CodexState(config.resolve(xcfg["dir"]) if xcfg.get("dir") else None)
+        self.task_provider = "claude"
+        self.watch_max = WATCH_MAX
+        # Nobody at either computer for a while: the Kindle rests (slow repaints, frontlight down, no cleanup flashes); see presence.py
+        self.presence = presence_src.Presence(cfg, host=self.host, sync_dir=lambda: syncdir.folder(self.cfg),
+                                              enabled=False if use_mock else None)
+        self.rest_shown = ""                            # "" | away | sleep: what the latest Kindle response said (X-InkDock-Rest)
         self.screen = screen_src.Screen(cfg, grab=screen_src.mock_grab if use_mock else screen_src._grab)
         self.tap_result = threading.local()   # per request thread: hit | close | miss for the tap that request carried
         self._demand: dict[tuple[bool, bool], float] = {}   # (landscape, flip) the Kindle asked for -> monotonic time
@@ -373,7 +401,14 @@ class Hub:
 
     # -- weather / calendar: lazy, single-flight ---------------------------------------
     def _cal_source(self) -> str:
-        return self.cfg.get("calendar", {}).get("source") or ("eventkit" if sys.platform == "darwin" else "none")
+        src = self.cfg.get("calendar", {}).get("source") or ("eventkit" if sys.platform == "darwin" else "none")
+        if src == "none" and self._peer_calendar_on():
+            return "peer"        # a PC with no calendar of its own asks the Mac
+        return src
+
+    def _peer_calendar_on(self) -> bool:
+        """A PC reads the calendar from the Mac directly when peering is on (the synced snapshot stays the fallback)."""
+        return self.host == "pc" and not self.mock and self.peer.enabled
 
     def _calendar_snapshot_path(self) -> Path:
         snapshot = Path(self.cfg.get("calendar", {}).get("snapshot", "")).expanduser()
@@ -463,7 +498,7 @@ class Hub:
         elif source == "ics":
             if not calendar_cfg.get("ics"):
                 return False
-        elif source != "eventkit":
+        elif source not in ("eventkit", "peer"):
             return False
         # Let the 5-minute single-flight cache discover new snapshots or recover from transient
         # EventKit/ICS failures, even while the Kindle is currently showing a non-calendar mode.
@@ -493,8 +528,15 @@ class Hub:
             return
         try:
             today = datetime.now(config.zone(self.cfg)).date()
-            cfg = {**self.cfg, "calendar": {**self.cfg.get("calendar", {}), "source": self._cal_source()}}
-            data = calendar_src.fetch(cfg, today - timedelta(days=8), 70)
+            cfg = {**self.cfg, "calendar": {**self.cfg.get("calendar", {}), "source": source}}
+            raw = self.peer.ask("calendar", timeout=8.0) if source in ("peer", "snapshot") and self._peer_calendar_on() else None
+            self._cal_from_peer = raw is not None
+            if raw is not None:
+                data = calendar_src.from_peer(cfg, raw, today - timedelta(days=8), 70)
+            elif source == "peer":
+                raise RuntimeError("the Mac is not answering (asleep?)")
+            else:
+                data = calendar_src.fetch(cfg, today - timedelta(days=8), 70)
             with self.lock:
                 old = self.cal
                 changed = old is None or (old.events, old.reminders, old.note) != (data.events, data.reminders, data.note)
@@ -551,6 +593,8 @@ class Hub:
         """Seconds between refreshes of a source. The bus API is asked far less often in the `[bus]` quiet hours (default
         00:00-05:00, once an hour): nobody uses the view then, and the endpoint is unofficial."""
         ttl = SOURCE_TTL[name]
+        if name == "cal" and self._cal_from_peer:
+            return PEER_CAL_TTL   # straight from the Mac is cheap and fresh: ask more often than the synced file is read
         if name == "assign":   # quiet hours (default 03:00-06:30): the feed is fetched hourly instead of every few minutes
             return assign_src.poll_seconds(self.cfg, self._now())
         if name == "bus":
@@ -625,6 +669,9 @@ class Hub:
         snap = self._claude_snap()
         if snap is not None and snap.active:   # Claude Code is being worked with on this computer: its view comes first
             return "claude"
+        codex = self._codex_snap()
+        if codex is not None and codex.active:
+            return "claude"
         if self.pc_on:
             self._pc_demanded()
         with self.lock:
@@ -698,10 +745,13 @@ class Hub:
         ensure = (lambda name, wait: None) if passive else self._ensure
         now = self._now()
         if mode == "claude":
-            snap = self._claude_snap()
-            if snap is None and self.mock:   # `render claude --mock`: the synthetic session even when Auto ignores it
-                snap = mock.claude()
-            return Ctx(self.cfg, now, landscape, claude=snap)
+            claude, codex, provider, both = self._task_sources()
+            if claude is None and codex is None and self.mock:
+                claude, provider = mock.claude(), "claude"
+            chosen = claude if provider == "claude" else codex_state.CodexState.as_claude_snapshot(codex)
+            if chosen is not None:
+                chosen.task_switch = both
+            return Ctx(self.cfg, now, landscape, claude=chosen, task_provider=provider, task_switch=both)
         if mode == "screen":
             return Ctx(self.cfg, now, landscape, screen=self.screen)
         if self.mock:
@@ -712,10 +762,21 @@ class Hub:
                        mock.playback() if mode in ("weather", "performance") or mac is not None else None, stamp=self.stamp, mac=mac,
                        bus=mock.bus() if mode == "bus" else None, bus_pick=self._current_pick(), cal_view=self.cal_view,
                        assign=mock.assignments(now, tz) if mode in ("assignments", "day", "calendar") else None)
-        if self.host == "mac" and mode == "performance":   # no live PC link on a Mac: one snapshot of this machine
+        label = ""
+        shown = self.host
+        if mode == "performance" and not passive:
+            shown, label, remote = self._perf_choice()
+            self._remote_busy = False
+            if remote is not None:
+                ctx = self._remote_perf_ctx(remote, landscape, now, label)
+                if ctx is not None:
+                    return ctx
+                label = ""
+        if self.host == "mac" and mode == "performance":   # this Mac's own stats
             fut = _pool().submit(self._media)    # the osascript track lookup (~0.6 s) runs while the stats are sampled
             mac = self._mac_sample()
-            return Ctx(self.cfg, now, landscape, stamp=self.stamp, mac=mac, media=fut.result())
+            return Ctx(self.cfg, now, landscape, stamp=self.stamp, mac=mac, media=fut.result(), source_label=label,
+                       **self._performance_ctx_fields(shown))
         needs = NEEDS[mode]
         if self.pc_on and ("pc" in needs or mode == "auto") and not passive:
             self._pc_demanded()  # any request keeps PC sampling and the FPS history alive while the Kindle is connected
@@ -752,6 +813,7 @@ class Hub:
         if mode == "performance":
             if fs is not None and not fs.stale:
                 self._fps_active = time.monotonic()
+                self.presence.note_active()   # a game presenting frames: someone is playing (a controller is no keyboard/mouse input)
             fps_idle = time.monotonic() - self._fps_active >= self.fps_idle_after
             media = self._media()   # idle: bottom-right; portrait while gaming: beside the FPS tile
             if fps_idle:   # the freed panels show the weather, what is playing and the next calendar event
@@ -766,7 +828,203 @@ class Hub:
         if mode == "performance" and hint:
             notes.append(hint)
         return Ctx(self.cfg, now, landscape, s, h, fs, hint, w, c, media, notes, stamp=self.stamp, fps_idle=fps_idle,
-                   top_procs=top_procs, bus=bus_data, bus_pick=self._current_pick(), cal_view=self.cal_view, assign=assign_data)
+                   top_procs=top_procs, bus=bus_data, bus_pick=self._current_pick(), cal_view=self.cal_view, assign=assign_data,
+                   source_label=label, **(self._performance_ctx_fields(shown) if mode == "performance" else {}))
+
+    # -- Performance from either computer (inkdock/activity.py, inkdock/peer.py) ------------------
+    def perf_source(self) -> str:
+        v = str((self.cfg.get("performance") or {}).get("source", "auto"))
+        return v if v in activity.SOURCES else "auto"
+
+    def _perf_override_state(self) -> tuple[str, int]:
+        """The temporary Kindle choice and whole minutes left, or ('', 0) after its 20-minute window."""
+        now = time.monotonic()
+        with self._perf_override_lock:
+            if self._perf_override is None:
+                return "", 0
+            source, until = self._perf_override
+            if until <= now:
+                self._perf_override = None
+                return "", 0
+            return source, max(1, int((until - now + 59) // 60)) * 60
+
+    def _performance_ctx_fields(self, source: str) -> dict:
+        override, seconds = self._perf_override_state()
+        return {"perf_sources_available": self._perf_sources_available and not self.mock,
+                "perf_source": source if source in ("pc", "mac") else self.host,
+                "perf_source_setting": self.perf_source(),
+                "perf_override_seconds": seconds if override else 0}
+
+    def set_perf_source(self, source: str, relay: bool = True) -> bool:
+        """Set the persistent Auto / PC / Mac Performance choice from the control panel."""
+        if source not in activity.SOURCES:
+            return False
+        self.cfg.setdefault("performance", {})["source"] = source
+        with self._perf_override_lock:
+            self._perf_override = None
+        if not self.mock:
+            try:
+                from . import gui
+                gui._persist("performance.source", source)   # saved here and in the shared folder
+            except Exception as e:
+                log(f"performance source: not saved ({type(e).__name__})")
+            if relay:
+                from . import peer as peer_mod
+                peer_mod.relay_source(self.cfg, source)       # the other computer agrees at once
+        self.invalidate()
+        return True
+
+    def set_perf_override(self, source: str, seconds: int = PERFORMANCE_OVERRIDE_SECONDS, relay: bool = True) -> bool:
+        """Temporarily select one Performance source from the Kindle; Auto resumes after `seconds`."""
+        if source not in ("pc", "mac") or isinstance(seconds, bool) or not isinstance(seconds, int) or not 60 <= seconds <= 3600:
+            return False
+        with self._perf_override_lock:
+            self._perf_override = (source, time.monotonic() + seconds)
+        self.invalidate()       # Auto may currently be reusing its last identical frame; make the chosen source show now.
+        if relay and not self.mock:
+            from . import peer as peer_mod
+            peer_mod.relay_source_override(self.cfg, source, seconds)
+        return True
+
+    def performance_source_tap(self, landscape: bool, tx: int, ty: int) -> str:
+        """A tap on the visible PC or Mac button starts a temporary override; taps elsewhere do nothing."""
+        if not self._perf_sources_available or not self.peer.enabled:
+            self.tap_result.value = "miss"
+            return "miss"
+        source = modes_ui.performance_source_at(landscape, tx, ty)
+        if source is None or not self.set_perf_override(source):
+            self.tap_result.value = "miss"
+            return "miss"
+        self.tap_result.value = "hit"
+        return "hit"
+
+    def _local_activity(self) -> activity.Activity:
+        """This computer's activity. Its own sampling keeps running even while the other computer's stats are shown, or a game started
+        here would go unnoticed."""
+        game = self._auto_game.active
+        if self.host == "pc" and self.pc_on and not self.mock:
+            self._pc_demanded()                      # feeds the game hysteresis from the sampling thread
+            game = self._auto_game.active
+        elif self.host == "mac" and not self.mock and self.cfg.get("smart", {}).get("mac_game_detect", True):
+            game = self._feed_game(self._mac_sample().gpu_util)
+        return activity.Activity(self.host, activity.idle_seconds(), game)
+
+    def _perf_choice(self) -> tuple[str, str, dict | None]:
+        """(computer to show, corner label suffix, the other computer's reading when it is the one shown)."""
+        if self.mock or not self.peer.enabled:
+            self._perf_sources_available = False
+            self._perf_current = self.host
+            return self.host, "", None
+        remote = self.peer.sample(activity.PEER_FRESH)
+        ract = None
+        a = (remote or {}).get("activity") if isinstance(remote, dict) else None
+        remote_host = ""
+        if isinstance(remote, dict) and remote.get("host") in ("pc", "mac") and remote.get("host") != self.host:
+            expected = "mac" if self.host == "pc" else "pc"
+            remote_value = remote.get(expected)
+            valid_reading = isinstance(remote_value, dict) if expected == "mac" else (
+                isinstance(remote_value, dict) and isinstance(remote_value.get("sample"), dict))
+            if valid_reading:
+                remote_host = expected
+        if isinstance(a, dict) and a.get("host") == remote_host:
+            idle = a.get("idle_s")
+            ract = activity.Activity(remote_host, float(idle) if isinstance(idle, (int, float)) and not isinstance(idle, bool) else None,
+                                     bool(a.get("game")))
+        local = self._local_activity()
+        local_ready = False
+        if remote_host:
+            if self.host == "mac":
+                self._mac_sample()
+                local_ready = True
+            else:
+                with self.lock:
+                    local_ready = self.sample is not None
+        self._perf_sources_available = bool(remote_host and local_ready and ract is not None)
+        override, _ = self._perf_override_state()
+        setting = override or self.perf_source()
+        host, label = self.picker.choose(setting, time.monotonic(), local, ract)
+        self._perf_current = host
+        return host, label, (remote if host != self.host and ract is not None else None)
+
+    def performance_source_hotspot(self, landscape: bool) -> str | None:
+        if not self._perf_sources_available or not self.peer.enabled:
+            return None
+        return ",".join(str(v) for v in modes_ui.performance_source_zone(landscape))
+
+    def _remote_perf_ctx(self, remote: dict, landscape: bool, now: datetime, label: str) -> Ctx | None:
+        """Performance drawn from the other computer's reading, with this computer's weather, calendar and music around it."""
+        try:
+            if isinstance(remote.get("mac"), dict):
+                d = dict(remote["mac"])
+                d["top"] = [tuple(x) for x in d.get("top") or []]
+                mac = _dc(mac_collect.MacSample, d)
+                return Ctx(self.cfg, now, landscape, mac=mac, media=self._media(), source_label=label,
+                           **self._performance_ctx_fields("mac"))
+            pc = remote.get("pc")
+            if not isinstance(pc, dict):
+                return None
+            s = _dc(pc_collect.Sample, pc["sample"])
+            hist = {k: list(v) for k, v in (pc.get("hist") or {}).items() if isinstance(v, list)}
+            fs = _dc(frames.FrameStats, pc["frames"]) if isinstance(pc.get("frames"), dict) else None
+            fps_idle = bool(pc.get("fps_idle"))
+            media = self._media()
+            w = c = None
+            if fps_idle:
+                self._ensure("weather", 12.0)
+                self._ensure("cal", 10.0)
+            with self.lock:
+                w, c = self.weather, self.cal
+            self._remote_busy = bool((fs is not None and not fs.stale) or (s.gpu_util or 0) >= 15 or s.cpu_util >= 30)   # repaint fast while it plays
+            top = [tuple(x) for x in pc.get("top_procs") or []] or None
+            top_procs = top if fps_idle or (not landscape and not (media is not None and getattr(media, "title", ""))) else None
+            hint = str(pc.get("hint") or "")
+            notes = ["No sensor source on the PC: start MSI Afterburner"] if not s.sensors_ok else []
+            if hint:
+                notes.append(hint)
+            return Ctx(self.cfg, now, landscape, s, hist, fs, hint, w, c, media, notes, fps_idle=fps_idle, top_procs=top_procs,
+                       source_label=label, **self._performance_ctx_fields("pc"))
+        except (KeyError, TypeError, ValueError) as e:
+            log(f"performance: unusable reading from the other computer ({type(e).__name__})")
+            return None
+
+    def note_peer(self) -> None:
+        self.last_peer = time.time()
+
+    def peer_sample(self) -> dict | None:
+        """This computer's stats and activity, for the other computer's Performance (answers `sample` on the peer path)."""
+        act = {"host": self.host, "idle_s": activity.idle_seconds(), "game": False}
+        out: dict = {"v": 1, "host": self.host, "t": time.time()}
+        if self.host == "mac":
+            if self.mock:
+                return None
+            mac = self._mac_sample()
+            self._mac_warm()
+            if self.cfg.get("smart", {}).get("mac_game_detect", True):
+                act["game"] = self._feed_game(mac.gpu_util)
+            out["mac"] = dataclasses.asdict(mac)
+        else:
+            if not self.pc_on or self.mock:
+                return None
+            self._pc_demanded()
+            with self.lock:
+                s, h = self.sample, copy.copy(self.hist)
+            if s is None:
+                return None
+            fs, hint = (self.frames.stats(), self.frames.error) if self.frames else (None, "")
+            if fs is not None and not fs.stale:
+                self._fps_active = time.monotonic()
+            act["game"] = self._feed_game()
+            out["pc"] = {"sample": dataclasses.asdict(s), "hist": {k: list(v) for k, v in (h or {}).items()},
+                         "frames": dataclasses.asdict(fs) if fs is not None else None, "hint": hint or "",
+                         "fps_idle": time.monotonic() - self._fps_active >= self.fps_idle_after, "top_procs": self._top_apps()}
+        out["activity"] = act
+        return out
+
+    def peer_calendar(self) -> dict | None:
+        """The Mac's calendar for the PC (answers `calendar` on the peer path); None on a PC."""
+        if self.host != "mac" or self.mock:
+            return None
+        return calendar_src.peer_raw(self.cfg)
 
     def frame(self, mode: str, landscape: bool, flip: bool = False, preview: bool = False) -> tuple[bytes, int]:
         png, refresh, _ = self.frame_response(mode, landscape, flip, preview=preview)
@@ -793,6 +1051,9 @@ class Hub:
         snap = self._claude_snap()
         if snap is not None and snap.active and "claude" not in out:   # only while Claude Code is being worked with here
             out.insert(out.index("auto") + 1 if "auto" in out else 0, "claude")
+        codex = self._codex_snap()
+        if codex is not None and codex.active and "claude" not in out:
+            out.insert(out.index("auto") + 1 if "auto" in out else 0, "claude")
         return out or ["auto"]
 
     # -- the Claude view: Claude Code's state on this computer, and answers to its permission requests --------------------
@@ -812,12 +1073,51 @@ class Hub:
             return mock.claude(pending=state == "approval", answered={"allowed": "allow", "denied": "deny"}.get(state))
         return self.claude.snapshot()
 
+    def _codex_snap(self):
+        if not bool(self.cfg.get("codex", {}).get("enabled", True)):
+            return None
+        return self.codex.snapshot()
+
+    def _task_sources(self):
+        """Return current local Claude and Codex sessions and the selected shared-view source."""
+        claude, codex = self._claude_snap(), self._codex_snap()
+        ca, xa = bool(claude and claude.active), bool(codex and codex.active)
+        if ca and xa:
+            provider = self.task_provider if self.task_provider in {"claude", "codex"} else "claude"
+        elif ca:
+            provider = "claude"
+        elif xa:
+            provider = "codex"
+        else:
+            provider = self.task_provider
+        self.task_provider = provider
+        return claude, codex, provider, ca and xa
+
+    def _task_display(self):
+        claude, codex, provider, both = self._task_sources()
+        snap = claude if provider == "claude" else codex_state.CodexState.as_claude_snapshot(codex)
+        if snap is not None:
+            snap.task_switch = both
+        source, raw = (self.claude, claude) if provider == "claude" else (self.codex, codex)
+        return snap, raw, provider, both, source.display_key(raw)
+
     def _claude_takeover(self, snap) -> bool:
         return bool(snap.pending) or bool(snap.answered and time.time() - snap.answered[2] < claude_state.ANSWER_SHOWN)
 
     def claude_tap(self, landscape: bool, tx: int, ty: int) -> str:
         """A tap in the view's zone: an Other sessions row shows that session; a button answers the request that was ON SCREEN
         (never a newer one the Kindle has not shown yet); anything else is an ordinary tap ("miss")."""
+        claude, _codex, provider, both = self._task_sources()
+        if both:
+            selected = modes_claude.provider_at(landscape, tx, ty, bool(claude and claude.answered))
+            if selected:
+                self.task_provider = selected
+                self.invalidate()
+                self.tap_result.value = "hit"
+                return "hit"
+        if provider != "claude":
+            self.tap_result.value = "miss"
+            return "miss"
         sid = modes_claude.row_at(self.claude.shown_rows.get(landscape, []), landscape, tx, ty)
         if sid:
             ok = not self.mock and self.claude.choose(sid)
@@ -834,14 +1134,36 @@ class Hub:
         self.tap_result.value = "hit"
         return "hit"
 
+    def stream_ok(self) -> bool:
+        """The screen mirror may be streamed (/stream): it is on and `[screen] stream` is not switched off."""
+        o = screen_src.settings(self.cfg)
+        return o["enabled"] and o["stream"]
+
+    def touch_request(self) -> None:
+        """A live stream counts as the Kindle asking (the wired supervisor's idle exit looks at last_req)."""
+        if self.last_req is not None:
+            self.last_req = (time.time(),) + tuple(self.last_req[1:])
+
     def watch_sig(self, mode: str) -> str:
         """A short code that changes when the picture for `mode` must change because of Claude (or, on the screen mirror, because the
-        display changed): the Kindle's change watch waits on it."""
+        display changed, or, on a resting Kindle, because someone came back): the Kindle's change watch waits on it."""
+        inner = self._watch_inner(mode)
+        if not self.rest_shown:
+            return inner
+        st = self.rest_state(self.last_req[2] if self.last_req else "")
+        return "r" + hashlib.sha256(f"{inner}|{st}".encode()).hexdigest()[:15]
+
+    def _watch_inner(self, mode: str) -> str:
         snap = self._claude_snap()
+        codex = self._codex_snap()
         if mode == "screen" and screen_src.settings(self.cfg)["enabled"]:
             claude = self.claude.takeover_key(snap, auto=False) if snap is not None else ""
             code = self.screen.sig() + claude
             return "s" + hashlib.sha256(code.encode()).hexdigest()[:15]
+        if mode == "claude" or (mode == "auto" and ((codex is not None and codex.active) or (snap is not None and snap.active))
+                                 and not (self.pinned and self.pinned[1] > time.monotonic())):
+            _display, _raw, provider, both, key = self._task_display()
+            return ("x" if provider == "codex" else "c") + key + ("s" if both else "")
         if snap is None:
             return ""
         pinned = self.pinned and self.pinned[1] > time.monotonic()
@@ -909,11 +1231,13 @@ class Hub:
         buttons, screen-mirror zoom); a tap elsewhere is an ordinary tap."""
         if mode == "screen":
             return ",".join(str(v) for v in screen_src.zone(landscape))
+        if mode == "performance":
+            return self.performance_source_hotspot(landscape)
         if mode == "calendar":
             return ",".join(str(v) for v in modes_cal.zone(landscape))
         if mode == "claude":
-            snap = self._claude_snap()
-            z = modes_claude.zone(landscape, snap) if snap is not None else None
+            snap, _raw, _provider, both, _key = self._task_display()
+            z = modes_claude.zone(landscape, snap, include_switch=both) if snap is not None or both else None
             return ",".join(str(v) for v in z) if z else None
         if mode != "bus":
             return None
@@ -954,13 +1278,19 @@ class Hub:
         if not preview and self.pinned and self.pinned[1] > time.monotonic() and self.pinned[0] in MODES:
             effective = self.pinned[0]     # a pin overrides the Kindle's tap navigation until it expires or is cleared
         claude_snap = self._claude_snap()
+        codex_snap = self._codex_snap()
         if not preview and claude_snap is not None and self._claude_takeover(claude_snap):
             effective = "claude"           # a permission request (or the answer just given) shows on whatever view the Kindle is on
+        elif not preview and mode == "auto" and codex_snap is not None and codex_snap.active:
+            effective = "claude"
         # A request for another view than the last one is a tap (or a carousel step): someone is looking at the screen and waiting, so it
         # gets whatever is ready instead of waiting for a due source poll. The next regular poll (seconds later) carries the new data.
         navigated = not preview and (self.last_req is None or self.last_req[1] != mode)
         if not preview:
             self.last_req = (time.time(), mode, effective, landscape, flip)
+            self.presence.start()
+            if navigated or tap is not None or gesture is not None:
+                self.presence.touch()   # a tap on the Kindle (or the first request after a start): someone is looking at it
         report_mode = effective
         if effective == "bus" and tap is not None:
             self.bus_tap(landscape, *tap)
@@ -968,6 +1298,8 @@ class Hub:
             self.cal_tap(landscape, *tap)
         if effective == "claude" and tap is not None:
             self.claude_tap(landscape, *tap)
+        if effective == "performance" and tap is not None:
+            self.performance_source_tap(landscape, *tap)
         if effective == "screen" and tap is not None:
             self.tap_result.value = self.screen.tap(Ctx(self.cfg, self._now(), landscape).size, *tap)
         elif effective == "screen" and gesture is not None:   # a pinch or a drag on the Kindle
@@ -983,11 +1315,15 @@ class Hub:
                 self.screen.sig()   # moves the change counter if the display changed (reuses the last grab)
             key = (f"screen|{self.screen.render_key()}", landscape, flip)
         if effective == "claude":
-            snap = self._claude_snap()
-            key = (f"claude|{self.claude.display_key(snap) if snap else ''}", landscape, flip)
+            snap, _raw, provider, both, display_key = self._task_display()
+            key = (f"claude|{provider}|{display_key}|{int(both)}", landscape, flip)
             if not preview:
-                self.claude.shown_rid[landscape] = snap.mine[0].rid if snap and snap.mine and snap.mine[0].buttons else None
-                self.claude.shown_rows[landscape] = modes_claude.other_rows(snap, landscape)
+                if provider == "claude":
+                    self.claude.shown_rid[landscape] = snap.mine[0].rid if snap and snap.mine and snap.mine[0].buttons else None
+                    self.claude.shown_rows[landscape] = modes_claude.other_rows(snap, landscape)
+                else:
+                    self.claude.shown_rid[landscape] = None
+                    self.claude.shown_rows[landscape] = []
         now = time.monotonic()
         hit = self.cache.get(key)
         # The weather view carries the now-playing card. Whenever a track is showing it must follow the music, however the
@@ -1045,8 +1381,28 @@ class Hub:
                 png = shown[1]
             else:
                 self._auto_shown[(landscape, flip)] = (key, png, now, sig)
-            return png, auto_poll, report_mode
-        return png, refresh, report_mode
+            return png, self._rested(auto_poll, effective, pace, preview), report_mode
+        return png, self._rested(refresh, effective, pace, preview, keep=pick is not None or tap is not None or gesture is not None), report_mode
+
+    def kindle_touched(self) -> None:
+        """The Kindle says it was touched while resting (u=1): someone is there."""
+        self.presence.touch()
+
+    def rest_state(self, effective: str = "", pace: str = "") -> str:
+        """'' | away | sleep for a picture of `effective`: views someone is answering or steering never rest."""
+        if effective in ("claude", "screen") or self.interactive() or self._busy_pc:
+            return ""
+        if pace == "playing" and presence_src.settings(self.cfg)["media_counts"]:
+            return ""
+        return self.presence.state()
+
+    def _rested(self, refresh: int, effective: str, pace: str, preview: bool, keep: bool = False) -> int:
+        """The refresh to send, slowed while nobody is at the computers; remembers the state for X-InkDock-Rest."""
+        if preview:
+            return refresh
+        st = "" if keep else self.rest_state(effective, pace)
+        self.rest_shown = st
+        return max(refresh, self.presence.refresh_floor(st)) if st else refresh
 
     # -- background pre-rendering ----------------------------------------------------------
     def _note_demand(self, landscape: bool, flip: bool) -> None:
@@ -1108,7 +1464,7 @@ class Hub:
     def _refresh_for(self, mode: str, *, automatic: bool = False) -> int:
         if automatic and mode == "weather" and self._auto_media_playing:
             return 3
-        if mode == "performance" and self.pc_on and not self.mock and self._busy_pc:
+        if mode == "performance" and not self.mock and ((self.pc_on and self._busy_pc) or self._remote_busy):
             return self.perf_active
         if mode == "assignments":   # repainting an unchanged list all night wears the panel for nothing
             return assign_src.refresh_seconds(self.cfg, self._now(), self.refresh[mode])

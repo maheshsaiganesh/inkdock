@@ -1,8 +1,10 @@
 """Frame server: serves dashboard frames and one fixed Kindle-client update behind a bearer token.
 
-Query: /frame.png?mode=<mode>&o=<landscape|portrait>[&f=<0|1>][&tx=<0..1000>&ty=<0..1000>] (all validated against fixed lists; f=1 turns the
+Query: /frame.png?mode=<mode>&o=<landscape|portrait>[&f=<0|1>][&tx=<0..1000>&ty=<0..1000>][&u=1] (all validated against fixed lists; f=1 turns the
 picture 180 degrees; tx/ty = where the screen was tapped, per-mille, used by the bus view to pick a stop).
 The response carries X-Refresh-Seconds so the server decides how often each mode is worth repainting.
+/stream?o=<landscape|portrait>&f=<0|1>[&z=<0|1>]: the screen mirror as one held response of changed rectangles (inkdock/stream.py).
+X-InkDock-Rest (away | sleep) is sent while nobody is at the computers, so the Kindle dims its frontlight and skips cleanup flashes.
 
 Hardening (the Kindle will sit on shared Wi-Fi (campus, cafe, ...)):
   * binds to loopback unless told otherwise; refuses a non-loopback bind without TLS
@@ -29,7 +31,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import regions
+from . import regions, stream
 from .log import log
 
 MAX_FAILS, FAIL_WINDOW, LOCKOUT = 10, 60, 300
@@ -148,7 +150,52 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                 body = json.loads(self.rfile.read(int(size)).decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 return self._deny()
+            if not isinstance(body, dict):
+                return self._deny()
             op, mode, minutes = body.get("op"), body.get("mode"), body.get("minutes", 10)
+            answer = {"sample": getattr(provider, "peer_sample", None), "calendar": getattr(provider, "peer_calendar", None)}.get(op)
+            if op in ("sample", "calendar"):   # the other computer reads this one's stats / calendar (Performance source, PC calendar)
+                if body.get("v") != 1 or set(body) != {"v", "op"} or not callable(answer):
+                    return self._deny()
+                note = getattr(provider, "note_peer", None)
+                if callable(note):
+                    note()
+                try:
+                    data = answer()
+                except Exception as e:
+                    log(f"peer {op} failed: {type(e).__name__}")
+                    data = None
+                if data is None:
+                    return self._deny()
+                out = json.dumps(data, separators=(",", ":"), default=str).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(out)
+                return
+            if op == "source":
+                setter = getattr(provider, "set_perf_source", None)
+                if body.get("v") != 1 or set(body) != {"v", "op", "source"} or body.get("source") not in ("auto", "pc", "mac") or not callable(setter):
+                    return self._deny()
+                setter(body["source"], relay=False)
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if op == "source-temp":
+                setter = getattr(provider, "set_perf_override", None)
+                seconds = body.get("seconds")
+                if (body.get("v") != 1 or set(body) != {"v", "op", "source", "seconds"}
+                        or body.get("source") not in ("pc", "mac") or isinstance(seconds, bool)
+                        or not isinstance(seconds, int) or not 60 <= seconds <= 3600 or not callable(setter)):
+                    return self._deny()
+                setter(body["source"], seconds, relay=False)
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             pin = getattr(provider, "set_pin", None)
             refresh = getattr(provider, "request_wireless_refresh", None)
             valid_minutes = isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and 1 <= minutes <= 240
@@ -207,12 +254,19 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                 if not head:
                     self.wfile.write(body)
                 return
+            if url.path == "/stream":
+                return self._stream(url.query, head)
             if url.path != "/frame.png":
                 return self._deny()
             q = urllib.parse.parse_qs(url.query, max_num_fields=8)
             want_regions = (q.get("r") or ["0"])[0]   # r=1: the Kindle can paint pieces at an offset (changed-region answers)
             if want_regions not in ("0", "1"):
                 return self._deny()
+            touched = (q.get("u") or ["0"])[0]   # u=1: the Kindle was touched while resting (someone is looking at it)
+            if touched not in ("0", "1"):
+                return self._deny()
+            if touched == "1" and callable(getattr(provider, "kindle_touched", None)):
+                provider.kindle_touched()
             tap = None
             if "tx" in q or "ty" in q:   # a tap on the bus map: both coordinates, 0..1000, digits only
                 tx, ty = (q.get("tx") or [""])[0], (q.get("ty") or [""])[0]
@@ -242,14 +296,19 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                 if inline == "0":
                     return self._watch(mode, (q.get("w") or [""])[0], (q.get("s") or [""])[0], head)
                 # i=1: on a change, answer with the picture itself (one connection per update instead of two); quiet -> 304
+                t0 = time.monotonic()
                 changed = self._wait_change(mode, (q.get("w") or [""])[0], (q.get("s") or [""])[0])
                 if changed is None:
                     return self._deny()
                 if not changed:
-                    self.send_response(304)
-                    self.send_header("Content-Length", "0")
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
+                    try:
+                        self.send_response(304)
+                        self.send_header("Content-Length", "0")
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        self.wfile.flush()
+                    except OSError as e:
+                        self._held_lost(t0, e)
                     return
             fk = {"flip": True} if flip == "1" else {}
             if tap is not None and hasattr(provider, "bus_tap"):
@@ -290,6 +349,8 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                 utc_off = off_fn() if callable(off_fn) else None
                 if not isinstance(utc_off, int) or isinstance(utc_off, bool) or abs(utc_off) > 64800:
                     utc_off = None
+                rest = getattr(provider, "rest_shown", "")   # nobody at the computers: the Kindle dims and slows down
+                rest = rest if rest in ("away", "sleep") else ""
                 watch_fn = getattr(provider, "watch_sig", None)
                 watch = watch_fn(mode) if callable(watch_fn) else ""
                 if not re.fullmatch(r"[a-z0-9]{1,16}", watch or ""):
@@ -327,6 +388,8 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                     self.send_header("X-InkDock-Host", host_kind)
                 if utc_off is not None:
                     self.send_header("X-InkDock-Utc-Offset", str(utc_off))
+                if rest:
+                    self.send_header("X-InkDock-Rest", rest)
                 self.end_headers()
                 return
             body, ctype, region_hdr = png, "image/png", None
@@ -365,6 +428,8 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                 self.send_header("X-InkDock-Host", host_kind)   # pc | mac: on the Mac the two-finger hold hops to the PC over Tailscale
             if utc_off is not None:
                 self.send_header("X-InkDock-Utc-Offset", str(utc_off))
+            if rest:
+                self.send_header("X-InkDock-Rest", rest)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
@@ -374,13 +439,59 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
         def _watch(self, mode: str, wait: str, sig: str, head: bool):
             """Answer 204 as soon as provider.watch_sig(mode) differs from `sig`, else 304 after `wait` seconds. No picture is
             rendered here: on 204 the Kindle fetches the frame the normal way. Same authentication as /frame.png (checked above)."""
+            t0 = time.monotonic()
             changed = self._wait_change(mode, wait, sig)
             if changed is None:
                 return self._deny()
-            self.send_response(204 if changed else 304)
-            self.send_header("Content-Length", "0")
+            try:
+                self.send_response(204 if changed else 304)
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.flush()
+            except OSError as e:   # (ssl errors are OSErrors too)
+                self._held_lost(t0, e)
+
+        def _held_lost(self, t0: float, e: BaseException) -> None:
+            """A held request whose connection was gone when the answer was ready: something on the way (a relay, a proxy) closed
+            it while it waited. Logged so the Kindle's "Empty reply" (curl rc=52) can be matched with this side."""
+            self.close_connection = True
+            log(f"watch: the held request from {self.client_address[0]} was gone after {time.monotonic() - t0:.0f} s ({type(e).__name__})")
+
+        def _stream(self, query: str, head: bool):
+            """The screen mirror as one held response of changed rectangles (inkdock/stream.py). Same token as every request."""
+            q = urllib.parse.parse_qs(query, max_num_fields=4)
+            orient = (q.get("o") or ["landscape"])[0]
+            flip = (q.get("f") or ["0"])[0]
+            z = (q.get("z") or ["1"])[0]
+            ok = getattr(provider, "stream_ok", lambda: False)
+            if head or orient not in ("landscape", "portrait") or flip not in ("0", "1") or z not in ("0", "1") or not ok():
+                return self._deny()   # (an older Kindle script never asks; a host with [screen] stream = false says no)
+            base = history.get(self.headers.get("If-None-Match") or "")   # what the Kindle shows now: only changes are sent
+            st = stream.MirrorStream(provider, orient == "landscape", flip == "1", base, compress=z == "1", remember=history.put)
+            ip = self.client_address[0]
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
+            t0 = time.monotonic()
+            try:
+                self.wfile.write(st.begin())
+                self.wfile.flush()
+                while not st.done:
+                    data = st.step()
+                    if data:
+                        self.wfile.write(data)
+                        self.wfile.flush()
+                    time.sleep(0.1)
+                why = st.reason
+            except OSError as e:
+                why = f"the Kindle went away: {type(e).__name__}"
+            except Exception as e:   # never a traceback to the client; the Kindle falls back to ordinary fetches
+                why = f"failed: {type(e).__name__}"
+            log(f"stream: {ip} {time.monotonic() - t0:.0f} s, {st.updates} updates, {st.sent // 1024} KB ({why})")
 
         def _wait_change(self, mode: str, wait: str, sig: str):
             """True as soon as provider.watch_sig(mode) differs from `sig`, False after `wait` seconds, None for a bad request."""
@@ -395,7 +506,7 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                         return True
                     if time.monotonic() >= end:
                         return False
-                    time.sleep(0.25)
+                    time.sleep(0.1 if mode == "screen" else 0.25)   # the mirror: a change goes out within ~0.1 s of being seen
             except Exception as e:
                 log(f"watch failed: {type(e).__name__}")
             return False

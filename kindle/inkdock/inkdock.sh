@@ -180,6 +180,14 @@ UI_FREEZE=yes               # yes: take the screen by SIGSTOPping the window man
 TOUCH_GRAB=auto             # auto: take the touchscreen for the dashboard alone (KOReader's luajit does the EVIOCGRAB), so taps never also
                             # reach the frozen stock UI underneath (it kept searching / opening books there); no: read it shared, as before
 LUAJIT=/mnt/us/koreader/luajit   # (copied into RAM before use, so nothing keeps a file open on the storage a computer may mount)
+MIRROR_STREAM=auto          # auto: the screen mirror as one held connection painted by a small LuaJIT helper (KOReader's luajit), only the
+                            # changed rectangles (much quicker than a picture per update); no: ordinary pictures only
+MIRROR_FAST=du              # waveform for the mirror while it changes: du (fast, black and white) or a2 (faster, ghosts more)
+MIRROR_SETTLE=gl16          # waveform for the 16-grey repaint once the mirror is still: gl16 or reagl
+MIRROR_PAINT=auto           # auto: without the stream, mirror pictures are painted by KOReader's fbink with MIRROR_FAST, then MIRROR_SETTLE
+                            # after MIRROR_SETTLE_SECONDS without a change; eips: eips only, as before
+MIRROR_SETTLE_SECONDS=2
+FBINK=/mnt/us/koreader/fbink   # (copied into RAM before use)
 HIDE_STATUSBAR=yes          # stop the stock status bar (clock/battery) while a dashboard owns the screen
 SWIPE_MIN=250; MENU_IDLE=60  # minimum viewer-axis travel for a swipe; Control Center closes after this many idle seconds
 TAP_MAX_AGE=3               # a touch queued while the screen was busy is still acted on if it ended at most this many seconds ago
@@ -192,11 +200,18 @@ LINK=wifi                   # usb: talk to the PC over the USB cable (firmware U
 FULL_FLASH=yes              # yes: a full repaint is ONE true flashing update of every pixel (eips -f -g); no: the old clear-then-paint
 AUTO_DIM=yes; DIM_LEVEL=4; DIM_HOURS="23 1 2 6 7"   # night dimming: from the 1st hour fade the menu's (day) level to DIM_LEVEL by the 2nd,
                             # to 0 by the 3rd, stay off until the 4th, back up to the day level by the 5th (local hours; the host sends its UTC offset)
+REST_LIGHT=0; REST_FULL_SECONDS=21600; REST_WATCH=85   # nobody at the computers (the host sends X-InkDock-Rest: away | sleep): frontlight at most
+                            # REST_LIGHT (0-24, or off = leave it alone), a cleanup flash at most every REST_FULL_SECONDS, and the change watch
+                            # held REST_WATCH s per request (1-90) so the Kindle wakes within seconds when someone is back. The host sets the pace.
 DEEP_CLEAN=yes; DEEP_CLEAN_HOUR=4   # deep clean (black, white, picture: three flashes) at start, on menu > Refresh and once a night at this hour (0-23)
 TS_HOSTS=""; TS_PORT=1055; TS_NAME=inkdock; TS_PRIMARY_RECHECK=300; CHARGING_REFRESH=0; INTERACTIVE_REFRESH=5   # LINK=tailnet: first host is preferred (normally the PC); docked wireless may poll faster, briefly faster again after a panel command
 AIRPLANE=off                # on: with LINK=usb, switch Wi-Fi off (airplane mode) while the dashboard runs, restore it afterwards; off (default
                             # by default) = leave Wi-Fi alone. A restart in between no longer leaves it off (air_recover).
 DOCK_ONLY=yes; DOCK_GRACE=15; WATCH=yes    # return to the stock UI soon after unplugging
+WIRELESS_PROFILE=tailnet   # instead: unplugged (on battery) or left on a power-only charger, continue on this profile (the computers over
+                            # Tailscale) and keep it up on battery; none = the old behaviour (the screen goes back to the stock UI)
+BATTERY_MIN=15              # % : on battery, below this the wireless dashboard gives the screen back, so the Kindle stays usable
+CHARGER_GRACE=20            # s : the cable profile with no computer on the cable (a charger: no USB carrier) and no pictures this long -> wireless
 SET_CLOCK=yes; CLOCK_TOLERANCE=120   # cable profile: set the Kindle clock from the host (X-InkDock-Time) when it is more than this many seconds off
 LOST_SCREEN_SECONDS=120     # cable profile: no picture from the computer for this long -> show the no-signal screen (0 = never)
 LINK_CHECK_SECONDS=600      # cable profile: look at the physical link this often; logged when it changes, and about every 6 h (0 = off)
@@ -272,6 +287,9 @@ load_config() {
             LINK) LINK="$v" ;;
             FULL_FLASH) FULL_FLASH="$v" ;;
             DEEP_CLEAN) DEEP_CLEAN="$v" ;;
+            REST_LIGHT) REST_LIGHT="$v" ;;
+            REST_FULL_SECONDS) REST_FULL_SECONDS="$v" ;;
+            REST_WATCH) REST_WATCH="$v" ;;
             DEEP_CLEAN_HOUR) DEEP_CLEAN_HOUR="$v" ;;
             AUTO_DIM) AUTO_DIM="$v" ;;
             DIM_LEVEL) DIM_LEVEL="$v" ;;
@@ -293,9 +311,18 @@ load_config() {
             HIDE_STATUSBAR) HIDE_STATUSBAR="$v" ;;
             TOUCH_GRAB) TOUCH_GRAB="$v" ;;
             LUAJIT) LUAJIT="$v" ;;
+            MIRROR_STREAM) MIRROR_STREAM="$v" ;;
+            MIRROR_FAST) MIRROR_FAST="$v" ;;
+            MIRROR_SETTLE) MIRROR_SETTLE="$v" ;;
+            MIRROR_PAINT) MIRROR_PAINT="$v" ;;
+            MIRROR_SETTLE_SECONDS) MIRROR_SETTLE_SECONDS="$v" ;;
+            FBINK) FBINK="$v" ;;
             MENU_IDLE) MENU_IDLE="$v" ;;
             DOCK_ONLY) DOCK_ONLY="$v" ;;
             DOCK_GRACE) DOCK_GRACE="$v" ;;
+            WIRELESS_PROFILE) WIRELESS_PROFILE="$v" ;;
+            BATTERY_MIN) BATTERY_MIN="$v" ;;
+            CHARGER_GRACE) CHARGER_GRACE="$v" ;;
             WATCH) WATCH="$v" ;;
             TOUCH_X_MAX) TOUCH_X_MAX="$v" ;;
             TOUCH_Y_MAX) TOUCH_Y_MAX="$v" ;;
@@ -310,8 +337,8 @@ load_config() {
         esac
     done < "$cf"
     for n in REFRESH_SECONDS REFRESH_OVERRIDE DOCKED_REFRESH RESYNC_ON_REFRESH STALE_FRAME_MINUTES MIN_REFRESH MAX_REFRESH FULL_REFRESH_SECONDS FULL_AFTER_PARTIALS AUTO_CYCLE_SECONDS AUTO_PAUSE_SECONDS \
-             ROTATE_HOLD EXIT_HOLD MIRROR_HOLD MAX_HOURS CLOCK_TOLERANCE LOST_SCREEN_SECONDS LINK_CHECK_SECONDS AWAKE_SECONDS FRONTLIGHT DOCK_GRACE TOUCH_X_MAX TOUCH_Y_MAX SWIPE_MIN MENU_IDLE \
-             PANEL_W PANEL_H DEEP_CLEAN_HOUR DIM_LEVEL TS_PORT TS_PRIMARY_RECHECK CHARGING_REFRESH INTERACTIVE_REFRESH TAP_MAX_AGE VIEW_CACHE_SECONDS TAP_CLEAN_SECONDS; do
+             ROTATE_HOLD EXIT_HOLD MIRROR_HOLD MIRROR_SETTLE_SECONDS MAX_HOURS CLOCK_TOLERANCE LOST_SCREEN_SECONDS LINK_CHECK_SECONDS AWAKE_SECONDS FRONTLIGHT DOCK_GRACE TOUCH_X_MAX TOUCH_Y_MAX SWIPE_MIN MENU_IDLE \
+             PANEL_W PANEL_H DEEP_CLEAN_HOUR DIM_LEVEL TS_PORT TS_PRIMARY_RECHECK CHARGING_REFRESH INTERACTIVE_REFRESH TAP_MAX_AGE VIEW_CACHE_SECONDS TAP_CLEAN_SECONDS BATTERY_MIN CHARGER_GRACE REST_FULL_SECONDS REST_WATCH; do
         eval "val=\$$n"; is_uint "$val" || die "config: $n must be a whole number (got '$val')"
     done
     [ "$MIN_REFRESH" -ge 2 ] || die "config: MIN_REFRESH must be >= 2"
@@ -328,6 +355,8 @@ load_config() {
     case "$DEEP_CLEAN" in yes|no) ;; *) DEEP_CLEAN=yes ;; esac
     case "$AUTO_DIM" in yes|no) ;; *) AUTO_DIM=yes ;; esac
     [ "$DIM_LEVEL" -le 24 ] || DIM_LEVEL=24
+    case "$REST_LIGHT" in off) ;; *) { is_uint "$REST_LIGHT" && [ "$REST_LIGHT" -le 24 ]; } || { log "config: REST_LIGHT must be 0-24 or off (got '$REST_LIGHT'); using 0"; REST_LIGHT=0; } ;; esac
+    [ "$REST_WATCH" -ge 1 ] && [ "$REST_WATCH" -le 90 ] || { log "config: REST_WATCH must be 1-90 (got '$REST_WATCH'); using 85"; REST_WATCH=85; }
     dim_hours_ok || { log "config: DIM_HOURS must be five hours 0-23 in order around the clock (got '$DIM_HOURS'); night dimming is off"; AUTO_DIM=no; }
     if [ "$LINK" = tailnet ]; then
         case "$TS_HOSTS" in ''|*[!0-9.\ ]*) die "config: TS_HOSTS must list the computers' Tailscale IPv4 addresses (got '$TS_HOSTS')" ;; esac
@@ -341,11 +370,18 @@ load_config() {
     case "$AIRPLANE" in on|off) ;; *) AIRPLANE=off ;; esac
     case "$HIDE_STATUSBAR" in yes|no) ;; *) HIDE_STATUSBAR=yes ;; esac
     case "$TOUCH_GRAB" in auto|no) ;; *) TOUCH_GRAB=auto ;; esac
+    case "$MIRROR_STREAM" in auto|no) ;; *) MIRROR_STREAM=auto ;; esac
+    case "$MIRROR_FAST" in du|a2) ;; *) MIRROR_FAST=du ;; esac
+    case "$MIRROR_SETTLE" in gl16|reagl) ;; *) MIRROR_SETTLE=gl16 ;; esac
+    case "$MIRROR_PAINT" in auto|eips) ;; *) MIRROR_PAINT=auto ;; esac
+    case "$FBINK" in /*) ;; *) FBINK=/mnt/us/koreader/fbink ;; esac
     case "$TAP_FLASH" in yes|no) ;; *) TAP_FLASH=yes ;; esac
     case "$TAP_TIMING" in yes|no) ;; *) TAP_TIMING=yes ;; esac
     case "$REGIONS" in auto|yes|no) ;; *) REGIONS=auto ;; esac
     [ "$LINK" = usb ] && NET_CHECK=none   # no Wi-Fi involved on the cable
     case "$DOCK_ONLY" in yes|no) ;; *) DOCK_ONLY=yes ;; esac
+    case "$WIRELESS_PROFILE" in ''|*[!a-z0-9_-]*) log "config: WIRELESS_PROFILE must be a profile name or none; using tailnet"; WIRELESS_PROFILE=tailnet ;; esac
+    [ "$BATTERY_MIN" -le 100 ] || BATTERY_MIN=100
     case "$SET_CLOCK" in yes|no) ;; *) SET_CLOCK=yes ;; esac
     case "$WATCH" in yes|no) ;; *) WATCH=yes ;; esac
     case "$TOUCH_SWAP" in yes|no) ;; *) TOUCH_SWAP=no ;; esac
@@ -406,7 +442,7 @@ auto_pause_resume() {
     return 0
 }
 
-INKDOCK_VERSION="20261202.4"   # bump when this script changes: sent as the User-Agent (inkdock/<version>) so the host's panel can show which script the Kindle runs
+INKDOCK_VERSION="20261203.4"   # bump when this script changes: sent as the User-Agent (inkdock/<version>) so the host's panel can show which script the Kindle runs
 # ---- fetch -------------------------------------------------------------------
 PNG_MAGIC="89 50 4e 47 0d 0a 1a 0a"
 SERVER_REFRESH=""
@@ -435,10 +471,27 @@ validate_png() {  # $1 file; 0 if it plausibly is a PNG we may hand to eips. (wc
     [ "$sig" = "$PNG_MAGIC" ] || { log "image rejected: not a PNG"; return 1; }
 }
 
+# ---- resting (X-InkDock-Rest) ---------------------------------------------------------
+# The host says when nobody is at the computers: away (idle a few minutes) or sleep (idle longer). It already sends a slow refresh then;
+# here the frontlight goes down to REST_LIGHT (fl_want), cleanup flashes wait REST_FULL_SECONDS (FULL_EVERY) and the change watch, which
+# the host answers the moment someone is back, is held longer and looked at less often. Any touch on the Kindle ends it at once.
+SERVER_REST=""; FULL_EVERY=""; REST_QS=""   # REST_QS: one-shot "&u=1" on the next fetch: tells the host the Kindle was touched
+rest_note() {  # $1 = header value
+    case "$1" in away|sleep) rn_v="$1" ;; *) rn_v="" ;; esac
+    [ "$rn_v" = "$SERVER_REST" ] && return 0
+    log "resting: ${SERVER_REST:-no} -> ${rn_v:-no}"
+    SERVER_REST="$rn_v"; FL_AUTO_AT=0   # the frontlight follows at the next loop step
+    if [ -n "$rn_v" ]; then FULL_EVERY="$REST_FULL_SECONDS"; else FULL_EVERY=""; fi
+}
+rest_end() {  # a touch on the Kindle: someone is looking at it, whatever the host last said
+    [ -n "$SERVER_REST" ] || return 0
+    rest_note ""; REST_QS="&u=1"; fl_auto "$(date +%s)"
+}
+
 parse_response_headers() {  # one pass over $CACHE/hdr with shell builtins only (was eight awk processes per fetch)
     # Header names are matched as the host sends them (X-InkDock-Mode) or all lower case; the values are checked below exactly as before.
     [ -n "$CR" ] || CR="$(printf '\r')"
-    ph_reg=""; ph_refresh=""; ph_mode=""; ph_time=""; ph_ttext=""; ph_tap=""; ph_spot=""; ph_cal=""; ph_car=""; ph_inter=""; ph_update=""; ph_etag=""; ph_watch=""; ph_host=""; ph_tzo=""
+    ph_reg=""; ph_refresh=""; ph_mode=""; ph_time=""; ph_ttext=""; ph_tap=""; ph_spot=""; ph_cal=""; ph_car=""; ph_inter=""; ph_update=""; ph_etag=""; ph_watch=""; ph_host=""; ph_tzo=""; ph_rest=""
     if [ -r "$CACHE/hdr" ]; then
         while IFS= read -r ph_line || [ -n "$ph_line" ]; do
             case "$ph_line" in [Xx]-*:*|[Ee][Tt]ag:*|ETAG:*) ;; *) continue ;; esac
@@ -459,6 +512,7 @@ parse_response_headers() {  # one pass over $CACHE/hdr with shell builtins only 
                 X-InkDock-Host|x-inkdock-host)                     [ -n "$ph_host" ] || ph_host="$ph_v" ;;
                 X-InkDock-Regions|x-inkdock-regions)               [ -n "$ph_reg" ] || ph_reg="$ph_v" ;;
                 X-InkDock-Utc-Offset|x-inkdock-utc-offset)         [ -n "$ph_tzo" ] || ph_tzo="$ph_v" ;;
+                X-InkDock-Rest|x-inkdock-rest)                     [ -n "$ph_rest" ] || ph_rest="$ph_v" ;;
                 ETag|etag|Etag|ETAG)                           [ -n "$ph_etag" ] || ph_etag="$ph_v" ;;
             esac
         done < "$CACHE/hdr"
@@ -513,31 +567,35 @@ parse_response_headers() {  # one pass over $CACHE/hdr with shell builtins only 
     SERVER_WATCH="$ph_watch"   # the host's change code for this picture (Claude view): 1-16 lower-case letters/digits
     case "$SERVER_WATCH" in ""|*[!a-z0-9]*) SERVER_WATCH="" ;; esac
     [ "${#SERVER_WATCH}" -le 16 ] || SERVER_WATCH=""
+    rest_note "$ph_rest"
 }
 
 # ---- change watch: while waiting between pictures, one held request tells us when Claude's state changed ----------------
 # The host holds GET /frame.png?...&w=<s>&s=<code> until its change code differs from <code> (204: fetch the picture now) or
 # <s> seconds pass (304: ask again). curl runs in the background, so taps keep working while it waits.
 WATCH_SECONDS=25; WATCH_PID=""; WATCH_OFF_UNTIL=0; WATCH_MODE=""; WATCH_ORIENT=""
+WATCH_HOLD=""; WATCH_T0=0   # the hold actually asked for: halved (down to 6 s) when something on the way drops a held request
 watch_start() {  # $1 mode, $2 orientation
     [ -n "$SERVER_WATCH" ] && [ -z "$LOCAL_DIR" ] || return 1
     [ "$WATCH_OFF_UNTIL" -le "$(date +%s)" ] || return 1
     WATCH_MODE="$1"; WATCH_ORIENT="$2"; WATCH_INLINE=0
+    is_uint "$WATCH_HOLD" && [ "$WATCH_HOLD" -le "$WATCH_SECONDS" ] || WATCH_HOLD="$WATCH_SECONDS"
+    ws_w="$WATCH_HOLD"; [ -n "$SERVER_REST" ] && ws_w="$REST_WATCH"   # resting: fewer, longer-held requests
     rm -f "$CACHE/watch.hdr" "$CACHE/watch.err" "$CACHE/watch.png"
     if [ "$1" = screen ]; then
         # The mirror changes often: the host answers a change with the picture itself (i=1), so each update costs one connection (one
         # TLS handshake, the slow part on the Kindle and over Tailscale) instead of a 204 and then a fetch. An older host answers 204.
         region_wanted "$(date +%s)"; WATCH_RQS="$REGION_QS"; WATCH_ETAG="$ETAG_CUR"
         set -- -sS -A "inkdock/$INKDOCK_VERSION" --proto '=https' --proto-redir '=https' --max-redirs 0 --tlsv1.2 --max-filesize 3000000 \
-            -H "@$HDR_FILE" -D "$CACHE/watch.hdr" -o "$CACHE/watch.png" --connect-timeout 8 --max-time $(( WATCH_SECONDS + 25 )) \
-            "--" "$URL?mode=$1&o=$2&f=$FLIP&w=$WATCH_SECONDS&s=$SERVER_WATCH&i=1$WATCH_RQS"
+            -H "@$HDR_FILE" -D "$CACHE/watch.hdr" -o "$CACHE/watch.png" --connect-timeout 8 --max-time $(( ws_w + 25 )) \
+            "--" "$URL?mode=$1&o=$2&f=$FLIP&w=$ws_w&s=$SERVER_WATCH&i=1$WATCH_RQS"
         if [ -n "$ETAG_CUR" ] && [ -s "$CACHE/current.png" ] && { [ "$CUR_STALE" != 1 ] || [ -n "$WATCH_RQS" ]; }; then
             set -- -H "If-None-Match: $ETAG_CUR" "$@"
         fi
     else
         set -- -sS -A "inkdock/$INKDOCK_VERSION" --proto '=https' --proto-redir '=https' --max-redirs 0 --tlsv1.2 --max-filesize 1000 \
-            -H "@$HDR_FILE" -D "$CACHE/watch.hdr" -o /dev/null --connect-timeout 8 --max-time $(( WATCH_SECONDS + 10 )) \
-            "--" "$URL?mode=$1&o=$2&f=$FLIP&w=$WATCH_SECONDS&s=$SERVER_WATCH"
+            -H "@$HDR_FILE" -D "$CACHE/watch.hdr" -o /dev/null --connect-timeout 8 --max-time $(( ws_w + 10 )) \
+            "--" "$URL?mode=$1&o=$2&f=$FLIP&w=$ws_w&s=$SERVER_WATCH"
     fi
     [ -n "$CA_FILE" ] && set -- --cacert "$CA_FILE" "$@"
     if [ "$LINK" = tailnet ]; then
@@ -545,7 +603,14 @@ watch_start() {  # $1 mode, $2 orientation
         w_hp="${URL#https:}"; w_hp="${w_hp#/}"; w_hp="${w_hp#/}"; w_hp="${w_hp%%/*}"; case "$w_hp" in *:*) ;; *) w_hp="$w_hp:443" ;; esac
         set -- --socks5-hostname "127.0.0.1:$TS_PORT" --connect-to "$w_hp:$TS_HOST_CUR:${w_hp##*:}" "$@"
     fi
-    "$CURL" "$@" >/dev/null 2>"$CACHE/watch.err" &   # (curl's own error text is kept: it says why a watch failed)
+    WATCH_T0="$(date +%s)"
+    if [ -n "$GRAB_PID" ] && [ -p "$GRAB_FIFO" ]; then
+        # When curl ends it writes 16 bytes into the touch FIFO the gesture wait is reading: the wait returns at once instead of at the
+        # next whole second. touch_scan ignores them (an event type that does not exist).
+        "$CURL" -w 'WAKEWAKEWAKEWAKE' "$@" >"$GRAB_FIFO" 2>"$CACHE/watch.err" &
+    else
+        "$CURL" "$@" >/dev/null 2>"$CACHE/watch.err" &   # (curl's own error text is kept: it says why a watch failed)
+    fi
     WATCH_PID=$!
     return 0
 }
@@ -573,11 +638,22 @@ watch_poll() {  # 0 = the host says the picture changed; 1 = nothing yet (still 
         304) WATCH_PID=""; watch_start "$WATCH_MODE" "$WATCH_ORIENT"; return 1 ;;
         "")  kill -0 "$WATCH_PID" 2>/dev/null && return 1 ;;
     esac
+    w_dead="$WATCH_PID"; WATCH_PID=""
+    wait "$w_dead" 2>/dev/null; w_rc=$?
+    w_held=$(( $(date +%s) - WATCH_T0 ))
+    # A held request dropped on the way after a while (curl: 52 empty reply, 56 receive error, 18 partial; seen over Tailscale after
+    # ~30 s): something between here and the host closes idle connections. Hold for half as long and ask again at once.
+    case "$w_rc" in
+        52|56|18) if [ -z "$w_code" ] && [ "$w_held" -ge 5 ] && [ "$WATCH_HOLD" -gt 6 ]; then
+                      WATCH_HOLD=$(( WATCH_HOLD / 2 )); [ "$WATCH_HOLD" -lt 6 ] && WATCH_HOLD=6
+                      log "change watch: the held request was dropped after ${w_held} s (curl rc=$w_rc); holding at most ${WATCH_HOLD} s from now on"
+                      watch_start "$WATCH_MODE" "$WATCH_ORIENT"; return 1
+                  fi ;;
+    esac
     # anything else (no connection, an older host): stop watching for a minute; the normal refresh still runs
-    w_dead="$WATCH_PID"; WATCH_PID=""; WATCH_OFF_UNTIL=$(( $(date +%s) + 60 ))
+    WATCH_OFF_UNTIL=$(( $(date +%s) + 60 ))
     watch_fail_n=$(( ${watch_fail_n:-0} + 1 ))
     if [ "$watch_fail_n" -le 3 ]; then   # the first three per run, with curl's exit code and message (was: one line, no reason)
-        wait "$w_dead" 2>/dev/null; w_rc=$?
         w_err=""; [ -s "$CACHE/watch.err" ] && w_err="$(head -c 160 "$CACHE/watch.err" 2>/dev/null | tr '\n\r' '  ')"
         log "change watch unavailable (${w_code:-no answer}, curl rc=$w_rc${w_err:+: $w_err}); using the normal refresh"
     fi
@@ -606,6 +682,8 @@ regions_probe() {  # once per dashboard run: can this eips paint a picture at an
     REGION_OK=0
     case "$REGIONS" in no) return 0 ;; yes) REGION_OK=1; log "region paints: on (REGIONS=yes)"; return 0 ;; esac
     [ -z "$LOCAL_DIR" ] || return 0
+    rp_w="$("$EIPS" 2>&1 | grep -i -e 'waveform' -e ' -w' | head -n 2 | tr '\n\t' '  ' | tr -s ' ' | head -c 160)"
+    [ "${eips_wf_said:-}" = 1 ] || log "eips waveform option: ${rp_w:-none listed}"; eips_wf_said=1
     if "$EIPS" 2>&1 | grep -q -e '-x' 2>/dev/null; then REGION_OK=1; log "region paints: on (eips takes -x/-y)"
     else log "region paints: off (eips lists no -x option; set REGIONS=yes to force)"; fi
     return 0
@@ -615,7 +693,7 @@ region_wanted() {  # $1 = now. Sets REGION_QS: ask for pieces only when the whol
     [ "$REGION_OK" = 1 ] && [ -z "$LOCAL_DIR" ] && [ "$force_full" -ne 1 ] && [ -n "$ETAG_CUR" ] || return 0
     if [ "$REGION_FULL_NEXT" = 1 ]; then REGION_FULL_NEXT=0; return 0; fi
     # a regular cleanup flash may be due on this picture: it needs the whole frame
-    [ $(( $1 - last_full )) -ge "$FULL_REFRESH_SECONDS" ] && [ "$partials_since_full" -gt 0 ] && return 0
+    [ $(( $1 - last_full )) -ge "${FULL_EVERY:-$FULL_REFRESH_SECONDS}" ] && [ "$partials_since_full" -gt 0 ] && return 0
     REGION_QS="&r=1"
 }
 regions_extract() {  # $CACHE/next.png holds the pieces back to back -> $CACHE/reg-N.png, REG_LIST "N:x:y ..."; 1 if anything is off
@@ -640,6 +718,7 @@ regions_extract() {  # $CACHE/next.png holds the pieces back to back -> $CACHE/r
 regions_paint() {  # paint the pieces in place; 1 if eips refused one (the caller then asks for a whole frame)
     for rp_e in $REG_LIST; do
         rp_n="${rp_e%%:*}"; rp_r="${rp_e#*:}"
+        if mirror_fast && fbink_img "$MIRROR_FAST" "$CACHE/reg-$rp_n.png" "${rp_r%%:*}" "${rp_r#*:}"; then mirror_settle_arm; continue; fi
         "$EIPS" -g "$CACHE/reg-$rp_n.png" -x "${rp_r%%:*}" -y "${rp_r#*:}" >/dev/null 2>&1 || return 1
     done
     return 0
@@ -678,8 +757,8 @@ fetch_frame() {  # $1 mode, $2 orientation. 0 = new file in $CACHE/next.png; 1 =
     if [ "$LINK" = tailnet ]; then connect_timeout=8; max_time=25; fi
     set -- -sS -f -A "inkdock/$INKDOCK_VERSION" --proto '=https' --proto-redir '=https' --max-redirs 0 --tlsv1.2 \
         --max-filesize 3000000 -H "@$HDR_FILE" \
-        -D "$CACHE/hdr" -o "$CACHE/next.png" "--" "$URL?mode=$f_mode&o=$f_orient&f=$FLIP$TAP_QS$REGION_QS"
-    f_tq="$TAP_QS"; TAP_QS=""
+        -D "$CACHE/hdr" -o "$CACHE/next.png" "--" "$URL?mode=$f_mode&o=$f_orient&f=$FLIP$TAP_QS$REGION_QS$REST_QS"
+    f_tq="$TAP_QS"; TAP_QS=""; REST_QS=""
     [ -n "$CA_FILE" ] && set -- --cacert "$CA_FILE" "$@"
     # The ETag is a hash of the picture's bytes, so "not modified" always means "what current.png holds", whatever view or tap this fetch is.
     # (when current.png is older than the screen (region pieces) and a whole picture is wanted, no ETag: a 304 would hand back the old one)
@@ -757,6 +836,16 @@ fetch_frame() {  # $1 mode, $2 orientation. 0 = new file in $CACHE/next.png; 1 =
     return 0
 }
 
+version_ge() {  # $1 >= $2 for script versions YYYYMMDD.N; a missing or malformed $1 never is
+    vg_a="$1"; vg_b="$2"
+    case "$vg_a" in *.*) ;; *) return 1 ;; esac
+    case "$vg_b" in *.*) ;; *) return 0 ;; esac
+    is_uint "${vg_a%%.*}" && is_uint "${vg_a#*.}" || return 1
+    is_uint "${vg_b%%.*}" && is_uint "${vg_b#*.}" || return 0
+    [ "${vg_a%%.*}" -gt "${vg_b%%.*}" ] && return 0
+    [ "${vg_a%%.*}" -eq "${vg_b%%.*}" ] && [ "${vg_a#*.}" -ge "${vg_b#*.}" ]
+}
+
 client_update() {  # $1 = the server's SHA-256 for its one allowed client payload; tailnet only, never a general file transfer
     cu_want="$1"
     [ "$LINK" = tailnet ] || return 1
@@ -765,6 +854,7 @@ client_update() {  # $1 = the server's SHA-256 for its one allowed client payloa
     command -v sha256sum >/dev/null 2>&1 || { log "client update skipped: sha256sum is unavailable"; return 1; }
     cu_have="$(sha256sum "$SRC/inkdock.sh" 2>/dev/null | awk '{print $1}')"
     [ "$cu_have" = "$cu_want" ] && return 2   # already current: do not create a restart loop while the host keeps the offer open
+    [ "$cu_want" = "${CU_REFUSED:-}" ] && return 1   # refused once as older: do not download it again on every picture
     cu_tmp="$CACHE/inkdock.sh.new"; rm -f "$cu_tmp"
     cu_url="${URL%/frame.png}/client/inkdock.sh"
     set -- -sS -f --proto '=https' --proto-redir '=https' --max-redirs 0 --tlsv1.2 --max-filesize 1000000 -H "@$HDR_FILE" -o "$cu_tmp" -- "$cu_url"
@@ -775,6 +865,13 @@ client_update() {  # $1 = the server's SHA-256 for its one allowed client payloa
     cu_got="$(sha256sum "$cu_tmp" 2>/dev/null | awk '{print $1}')"
     [ "$cu_got" = "$cu_want" ] || { rm -f "$cu_tmp"; log "client update rejected: hash mismatch"; return 1; }
     head -n 1 "$cu_tmp" | grep -qx '#!/bin/sh' && sh -n "$cu_tmp" 2>/dev/null || { rm -f "$cu_tmp"; log "client update rejected: invalid shell script"; return 1; }
+    # Never older than what runs now: with two computers, one whose checkout is behind would otherwise roll the Kindle back.
+    cu_ver="$(sed -n 's/^INKDOCK_VERSION="\([0-9]*\.[0-9]*\)".*/\1/p' "$cu_tmp" | head -n 1)"
+    if ! version_ge "$cu_ver" "$INKDOCK_VERSION"; then
+        rm -f "$cu_tmp"; CU_REFUSED="$cu_want"
+        log "client update rejected: the host offers version '${cu_ver:-none}', older than this one ($INKDOCK_VERSION); update that computer"
+        return 1
+    fi
     # Stage the runnable copy first.  That prevents an interrupted USB-storage write
     # from leaving the presently running client without either usable copy.
     cu_run="$BASE/.inkdock.sh.new"; rm -f "$cu_run"
@@ -902,6 +999,14 @@ paint() {  # $1 = full | partial
         [ "$DEEP_REQ" = 1 ] && deep_clean
         flash_img "$CACHE/current.png"
     else
+        if mirror_fast; then   # the mirror: fast while it changes, one clean 16-grey repaint once it is still (fbink, MIRROR_PAINT)
+            if [ "$MIRROR_SETTLE_REQ" = 1 ]; then
+                MIRROR_SETTLE_REQ=0; fbink_img "$MIRROR_SETTLE" "$CACHE/current.png" && return 0
+            elif fbink_img "$MIRROR_FAST" "$CACHE/current.png"; then
+                mirror_settle_arm; return 0
+            fi
+            FBINK_OK=0; log "mirror paints: fbink failed; eips from now on"
+        fi
         "$EIPS" -g "$CACHE/current.png" >/dev/null 2>&1
     fi
 }
@@ -957,7 +1062,7 @@ paint_next() {  # [$1 = the time, when the caller just read it] $CACHE/next.png 
     ETAG_CUR="$ETAG_NEXT"   # every branch below ends with current.png holding these bytes
     if [ "$CUR_STALE" = 1 ] && [ "$FETCH_304" != 1 ]; then   # a whole picture after pieces (whatever current.png held, the screen is newer)
         CUR_STALE=0; mv "$CACHE/next.png" "$CACHE/current.png"   # a whole picture again: flash it if a flash is due, else a light paint
-        if [ "$force_full" -eq 1 ] || { [ $(( now - last_full )) -ge "$FULL_REFRESH_SECONDS" ] && [ "$partials_since_full" -gt 0 ]; }; then
+        if [ "$force_full" -eq 1 ] || { [ $(( now - last_full )) -ge "${FULL_EVERY:-$FULL_REFRESH_SECONDS}" ] && [ "$partials_since_full" -gt 0 ]; }; then
             paint full; last_full="$now"; partials_since_full=0
         else
             paint partial; partials_since_full=$(( partials_since_full + 1 ))
@@ -969,10 +1074,10 @@ paint_next() {  # [$1 = the time, when the caller just read it] $CACHE/next.png 
     elif same_file "$CACHE/next.png" "$CACHE/current.png"; then
         rm -f "$CACHE/next.png"   # nothing changed: flash only to clear ghosting that partial paints actually left behind
         if [ "$CUR_STALE" = 1 ]; then :   # (current.png is older than the screen: the next fetch asks for the whole picture to flash it)
-        elif [ "$partials_since_full" -gt 0 ] && [ $(( now - last_full )) -ge "$FULL_REFRESH_SECONDS" ]; then
+        elif [ "$partials_since_full" -gt 0 ] && [ $(( now - last_full )) -ge "${FULL_EVERY:-$FULL_REFRESH_SECONDS}" ]; then
             paint full; last_full="$now"; partials_since_full=0
         fi
-    elif [ $(( now - last_full )) -ge "$FULL_REFRESH_SECONDS" ] && [ "$partials_since_full" -ge "$FULL_AFTER_PARTIALS" ]; then
+    elif [ $(( now - last_full )) -ge "${FULL_EVERY:-$FULL_REFRESH_SECONDS}" ] && [ "$partials_since_full" -ge "$FULL_AFTER_PARTIALS" ]; then
         mv "$CACHE/next.png" "$CACHE/current.png"; paint full; last_full="$now"; partials_since_full=0   # interval over AND enough partials to clean
     else
         mv "$CACHE/next.png" "$CACHE/current.png"; paint partial; partials_since_full=$(( partials_since_full + 1 ))
@@ -1135,6 +1240,7 @@ fl_nth() {  # $1 = index -> level
 fl_step() {  # $1 = +1 / -1 menu step
     set -- "$1" $FL_LEVELS; fl_d="$1"; shift
     fl_last=$(( $# - 1 ))
+    rest_note ""   # changing the brightness: someone is here
     fl_t="$(date +%s)"; fl_want "$fl_t"
     fl_i=$(( $(fl_idx "$FL_WANT") + fl_d )); [ "$fl_i" -lt 0 ] && fl_i=0; [ "$fl_i" -gt "$fl_last" ] && fl_i=$fl_last
     fl_n="$(fl_nth "$fl_i")"
@@ -1176,7 +1282,7 @@ dim_hours_ok() {  # DIM_HOURS = five hours 0-23, in order around the clock from 
     [ "$dh_p" -gt 0 ]
 }
 lerp() { LV=$1; [ "$4" -gt 0 ] && LV=$(( $1 + ( ($2 - $1) * $3 * 2 + ( $2 > $1 ? $4 : -$4 ) ) / ( 2 * $4 ) )); [ "$3" -ge "$4" ] && LV=$2; return 0; }   # $1 -> $2, step $3 of $4 (rounded)
-fl_want() {  # $1 = epoch -> FL_WANT (the level for now), DIM_PHASE (day | dusk | night | dark | dawn), DIM_TO_DAY (seconds until day)
+fl_sched() {  # $1 = epoch -> FL_WANT (the level for now), DIM_PHASE (day | dusk | night | dark | dawn), DIM_TO_DAY (seconds until day)
     fw_day="$(fl_get)"; DIM_PHASE=day; DIM_TO_DAY=0; FL_WANT="$fw_day"
     [ "$AUTO_DIM" = yes ] || return 0
     set -- "$1" $DIM_HOURS; DIM_S=$(( $2 * 60 ))
@@ -1195,17 +1301,22 @@ fl_want() {  # $1 = epoch -> FL_WANT (the level for now), DIM_PHASE (day | dusk 
     fi
     return 0
 }
+fl_want() {  # $1 = epoch -> FL_WANT: the schedule's level (fl_sched), capped at REST_LIGHT while the host says nobody is there
+    fl_sched "$1"
+    if [ -n "$SERVER_REST" ] && [ "$REST_LIGHT" != off ] && [ "$FL_WANT" -gt "$REST_LIGHT" ]; then FL_WANT="$REST_LIGHT"; DIM_PHASE=rest; fi
+    return 0
+}
 fl_now() { fl_want "$(date +%s)"; printf '%s' "$FL_WANT"; }   # the level the frontlight should have right now
 FL_SET=""; FL_AUTO_AT=0
 fl_auto() {  # $1 = now: about once a minute, move the frontlight to the schedule's level when that changed
-    [ "$AUTO_DIM" = yes ] || return 0
+    [ "$AUTO_DIM" = yes ] || [ "$REST_LIGHT" != off ] || return 0
     [ "$1" -ge "$FL_AUTO_AT" ] || [ $(( FL_AUTO_AT - $1 )) -gt 60 ] || return 0   # (a clock set backwards does not stall it)
     FL_AUTO_AT=$(( $1 + 60 ))
     fl_want "$1"
     [ "$FL_WANT" = "$FL_SET" ] && return 0
     FL_SET="$FL_WANT"
     lipc-set-prop com.lab126.powerd flIntensity "$FL_WANT" >/dev/null 2>&1
-    log "night dimming ($DIM_PHASE): brightness -> $FL_WANT"
+    if [ "$DIM_PHASE" = rest ]; then log "resting ($SERVER_REST): brightness -> $FL_WANT"; else log "night dimming ($DIM_PHASE): brightness -> $FL_WANT"; fi
 }
 air_get() {  # prints 1 when airplane mode is on
     ar_w="$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)"
@@ -1433,12 +1544,17 @@ while true do
 end
 EOL
 }
+luajit_ready() {  # 0 = KOReader's luajit is in RAM ($BASE/luajit): nothing then keeps a file open on the storage a computer may mount
+    [ -x "$BASE/luajit" ] && return 0
+    [ -x "$LUAJIT" ] || return 1
+    cp -f "$LUAJIT" "$BASE/luajit.tmp" 2>/dev/null && chmod +x "$BASE/luajit.tmp" && mv -f "$BASE/luajit.tmp" "$BASE/luajit" || { rm -f "$BASE/luajit.tmp"; return 1; }
+}
 grab_start() {  # 0 = the touchscreen is ours alone
     [ "$TOUCH_GRAB" = auto ] && [ -e "$TOUCH" ] || return 1
     [ -n "$GRAB_PID" ] && kill -0 "$GRAB_PID" 2>/dev/null && return 0
-    if [ ! -x "$BASE/luajit" ]; then
+    if ! luajit_ready; then
         [ -x "$LUAJIT" ] || { [ "${grab_said:-}" = 1 ] || log "touch: no $LUAJIT (KOReader), so taps also reach the frozen stock UI (TOUCH_GRAB)"; grab_said=1; return 1; }
-        cp -f "$LUAJIT" "$BASE/luajit.tmp" 2>/dev/null && chmod +x "$BASE/luajit.tmp" && mv -f "$BASE/luajit.tmp" "$BASE/luajit" || { rm -f "$BASE/luajit.tmp"; return 1; }
+        return 1
     fi
     grab_lua > "$BASE/grab.lua"
     GRAB_FIFO="$BASE/touch.fifo"; rm -f "$GRAB_FIFO"
@@ -1472,6 +1588,297 @@ grab_check() {  # a helper that died while the dashboard runs: read the device d
 }
 touch_done() { [ "$TOUCH_HELD" = 1 ] || exec 3<&-; }   # end of one gesture: close only a descriptor this gesture opened
 
+# ---- the screen mirror's live stream (MIRROR_STREAM; the host side is inkdock/stream.py) ----
+# The ordinary mirror pays a new HTTPS connection, a PNG decode and an eips process per update (~1-3 s). The stream is ONE held request
+# (curl, the same pinned certificate and token) whose body a small LuaJIT painter (KOReader's luajit, as for the touch grab) writes
+# straight into the framebuffer: only the changed rectangles, refreshed with the fast DU waveform while the display changes, again in
+# 16 greys (MIRROR_SETTLE) once it is still, and a whole-screen flash now and then. Taps, gestures and the menu stop the stream; the
+# ordinary fetch that follows starts the next one. Anything unexpected -> ordinary fetches, as before.
+painter_lua() {
+    cat <<'EOL'
+-- InkDock mirror painter. Usage: luajit painter.lua probe | run <dashboard pid> <etag file> <stats file> <fast> <settle>
+local ffi = require("ffi")
+ffi.cdef[[
+typedef struct { char id[16]; unsigned long smem_start; uint32_t smem_len, type, type_aux, visual; uint16_t xpanstep, ypanstep, ywrapstep;
+  uint32_t line_length; unsigned long mmio_start; uint32_t mmio_len, accel; uint16_t capabilities; uint16_t reserved[2]; } idk_fix;
+typedef struct { uint32_t offset, length, msb_right; } idk_bits;
+typedef struct { uint32_t xres, yres, xres_virtual, yres_virtual, xoffset, yoffset, bits_per_pixel, grayscale; idk_bits red, green, blue, transp;
+  uint32_t nonstd, activate, height, width, accel_flags, pixclock, left_margin, right_margin, upper_margin, lower_margin, hsync_len, vsync_len,
+  sync, vmode, rotate, colorspace; uint32_t reserved[4]; } idk_var;
+typedef struct { uint32_t top, left, width, height; } idk_rect;
+typedef struct { uint32_t phys_addr, width, height; idk_rect alt_update_region; } idk_alt;
+typedef struct { idk_rect update_region; uint32_t waveform_mode, update_mode, update_marker, hist_bw_waveform_mode, hist_gray_waveform_mode;
+  int temp; unsigned flags; idk_alt alt_buffer_data; } idk_update;
+typedef struct { uint32_t update_marker, collision_test; } idk_marker;
+typedef struct { long tv_sec; long tv_nsec; } idk_ts;
+int open(const char *, int, ...); int close(int); long read(int, void *, unsigned long); int ioctl(int, unsigned long, ...);
+void *mmap(void *, size_t, int, int, int, long); int kill(int, int); int clock_gettime(int, idk_ts *); char *strerror(int);
+]]
+local C = ffi.C
+-- Kindle (mxcfb, Carta panels) values, as KOReader uses them on this driver
+local SEND_UPDATE, WAIT_COMPLETE, WAIT_SUBMISSION = 0x4048462E, 0xC008462F, 0x40044637
+local WF = { du = 1, gc16 = 2, gc16_fast = 3, a2 = 4, gl16 = 5, reagl = 8 }
+local FORCE_MONOCHROME, TEMP_AUTO = 2, 0x1001
+local mode, ppid, etag_path, stats_path = arg[1], tonumber(arg[2] or ""), arg[3], arg[4]
+local fast_wf, settle_wf = WF[arg[5] or "du"] or WF.du, WF[arg[6] or "gl16"] or WF.gl16
+local DRY = os.getenv("INKDOCK_PAINTER_DRY")   -- tests only: a file stands in for the framebuffer, refreshes are listed instead of made
+local MONO = ffi.os == "OSX" and 6 or 1
+local ts = ffi.new("idk_ts")
+local function now() C.clock_gettime(MONO, ts); return tonumber(ts.tv_sec) + tonumber(ts.tv_nsec) / 1e9 end
+local t_start = now()
+local st = { updates = 0, fast = 0, settle = 0, flash = 0, bytes = 0, paint = 0, link = 0, why = "eof" }
+local fb, W, H, stride
+local function finish(code, why)
+  if why then st.why = why end
+  if DRY and fb then local f = io.open(DRY, "wb"); if f then f:write(ffi.string(fb, stride * H)); f:close() end end
+  if stats_path then
+    local f = io.open(stats_path, "a")
+    if f then
+      f:write(string.format("updates=%d fast=%d settle=%d flash=%d kb=%d secs=%d paint_ms=%d link_kbps=%d end=%s\n", st.updates, st.fast,
+        st.settle, st.flash, st.bytes / 1024, now() - t_start, st.updates > 0 and st.paint * 1000 / st.updates or 0, st.link, st.why))
+      f:close()
+    end
+  end
+  os.exit(code)
+end
+if ffi.sizeof("idk_update") ~= 72 or ffi.sizeof("idk_marker") ~= 8 then print("unexpected struct sizes"); os.exit(5) end
+local z
+for _, name in ipairs({ "z", "libz.so.1" }) do
+  local ok, lib = pcall(ffi.load, name)
+  if ok then z = lib; break end
+end
+if z then ffi.cdef("int uncompress(uint8_t *, unsigned long *, const uint8_t *, unsigned long);") end
+
+local fd
+if DRY then
+  W, H, stride = (os.getenv("INKDOCK_PAINTER_GEOM") or "1072 1448 1088"):match("(%d+) (%d+) (%d+)")
+  W, H, stride = tonumber(W), tonumber(H), tonumber(stride)
+  fb = ffi.new("uint8_t[?]", stride * H); ffi.fill(fb, stride * H, 255)
+  if mode == "probe" then print(string.format("fb dry %dx%d 8 bpp, stride %d, rotate 0; zlib %s", W, H, stride, z and "yes" or "no")); os.exit(0) end
+else
+  fd = C.open("/dev/fb0", 2)
+  if fd < 0 then print("cannot open /dev/fb0"); os.exit(5) end
+  local fix, var = ffi.new("idk_fix"), ffi.new("idk_var")
+  if C.ioctl(fd, 0x4602, fix) ~= 0 or C.ioctl(fd, 0x4600, var) ~= 0 then print("cannot read the framebuffer's geometry"); os.exit(5) end
+  local id = ffi.string(fix.id)
+  W, H, stride = var.xres, var.yres, fix.line_length
+  local ok = id:sub(1, 11) == "mxc_epdc_fb" and var.bits_per_pixel == 8 and stride >= W and W > 0 and H > 0
+  if mode == "probe" then
+    print(string.format("fb %s %dx%d %d bpp, stride %d, rotate %d; zlib %s%s", id, W, H, var.bits_per_pixel, stride, var.rotate,
+      z and "yes" or "no", ok and "" or " (not a framebuffer this painter knows: 8-bit mxc_epdc_fb only)"))
+    os.exit(ok and 0 or 5)
+  end
+  if not ok then finish(5, "framebuffer") end
+  local p = C.mmap(nil, stride * H, 3, 1, fd, 0)   -- PROT_READ|PROT_WRITE, MAP_SHARED
+  if tonumber(ffi.cast("intptr_t", p)) == -1 then finish(5, "mmap") end
+  fb = ffi.cast("uint8_t *", p)
+end
+if mode ~= "run" then os.exit(2) end
+local drylog = DRY and io.open(DRY .. ".log", "w")
+
+local hdr = ffi.new("uint8_t[16]")
+local pix = ffi.new("uint8_t[?]", W * H)
+local zin = ffi.new("uint8_t[?]", W * H + 65536)
+local upd, mk, sub = ffi.new("idk_update"), ffi.new("idk_marker"), ffi.new("uint32_t[1]")
+local marker = 0
+local function readn(dst, n)
+  local got = 0
+  while got < n do
+    local r = tonumber(C.read(0, dst + got, n - got))
+    if r <= 0 then return false end
+    got = got + r
+  end
+  return true
+end
+local function wait_complete(m)
+  if DRY or m == 0 then return end
+  mk.update_marker = m; mk.collision_test = 0
+  C.ioctl(fd, WAIT_COMPLETE, mk)
+end
+local function paint(x, y, w, h, wave)
+  local t0 = now()
+  if wave == 1 and etag_path then os.remove(etag_path) end   -- fast black and white: the screen no longer is a whole picture
+  if not DRY and marker > 0 then sub[0] = marker; C.ioctl(fd, WAIT_SUBMISSION, sub) end   -- the last update has read its pixels
+  for row = 0, h - 1 do ffi.copy(fb + (y + row) * stride + x, pix + row * w, w) end
+  if wave == 0 then return end
+  local wf, full = fast_wf, false
+  if wave == 2 then wf = settle_wf; full = wf == WF.reagl elseif wave == 3 then wf = WF.gc16; full = true end
+  if wf == WF.reagl or wf == WF.gc16 or full then wait_complete(marker) end
+  marker = marker % 65535 + 1
+  upd.update_region.left, upd.update_region.top, upd.update_region.width, upd.update_region.height = x, y, w, h
+  upd.waveform_mode, upd.update_mode, upd.update_marker = wf, full and 1 or 0, marker
+  upd.hist_bw_waveform_mode = wf == WF.reagl and WF.reagl or WF.du
+  upd.hist_gray_waveform_mode = wf == WF.reagl and WF.reagl or (wf == WF.gc16 and WF.gc16 or WF.gc16_fast)
+  upd.temp, upd.flags = TEMP_AUTO, wf == WF.du and FORCE_MONOCHROME or 0
+  if DRY then
+    drylog:write(string.format("update %d %d %d %d wf=%d full=%d\n", x, y, w, h, wf, full and 1 or 0))
+  elseif C.ioctl(fd, SEND_UPDATE, upd) ~= 0 then
+    finish(7, "refresh refused: " .. ffi.string(C.strerror(ffi.errno())))
+  end
+  if full then wait_complete(marker) end
+  st.updates = st.updates + 1
+  if wave == 1 then st.fast = st.fast + 1 elseif wave == 2 then st.settle = st.settle + 1 else st.flash = st.flash + 1 end
+  st.paint = st.paint + (now() - t0)
+end
+
+local seen_geometry = false
+while true do
+  if not readn(hdr, 16) then finish(0, seen_geometry and "eof" or "no stream") end
+  if hdr[0] ~= 73 or hdr[1] ~= 68 then finish(8, "protocol") end
+  local kind, wave = hdr[2], hdr[3]
+  local x, y = hdr[4] * 256 + hdr[5], hdr[6] * 256 + hdr[7]
+  local w, h = hdr[8] * 256 + hdr[9], hdr[10] * 256 + hdr[11]
+  local n = ((hdr[12] * 256 + hdr[13]) * 256 + hdr[14]) * 256 + hdr[15]
+  if n > W * H + 65536 then finish(8, "protocol") end
+  st.bytes = st.bytes + 16 + n
+  if kind == 71 then   -- G: the frame must be this framebuffer's size
+    if w ~= W or h ~= H then finish(6, string.format("frames are %dx%d, the framebuffer %dx%d", w, h, W, H)) end
+    seen_geometry = true
+  elseif kind == 82 or kind == 90 then   -- R / Z: a rectangle
+    if not seen_geometry or w == 0 or h == 0 or x + w > W or y + h > H or wave > 3 then finish(8, "protocol") end
+    local t0 = now()
+    if kind == 82 then
+      if n ~= w * h or not readn(pix, n) then finish(8, "protocol") end
+    else
+      if not z then finish(8, "no zlib") end
+      if not readn(zin, n) then finish(0, "eof") end
+      local len = ffi.new("unsigned long[1]", w * h)
+      if z.uncompress(pix, len, zin, n) ~= 0 or tonumber(len[0]) ~= w * h then finish(8, "protocol") end
+    end
+    local dt = now() - t0
+    if n >= 32768 and dt > 0 then st.link = math.max(st.link, n / 1024 / dt) end   -- how fast a big piece arrived (KB/s)
+    paint(x, y, w, h, wave)
+  elseif n > 0 then
+    if n > 256 or not readn(zin, n) then finish(8, "protocol") end
+    local text = ffi.string(zin, n)
+    if kind == 69 and etag_path and text:match('^"[0-9a-f]+"$') then   -- E: what the screen shows now
+      local f = io.open(etag_path, "w"); if f then f:write(text); f:close() end
+    elseif kind == 81 then finish(0, text:match("^[a-z]+$") or "quit") end   -- Q
+  elseif kind == 81 then
+    finish(0, "quit")
+  end
+  if ppid and C.kill(ppid, 0) ~= 0 then finish(0, "dashboard gone") end   -- never paint over the stock UI after the dashboard ended
+end
+EOL
+}
+STREAM_OK=""; STREAM_Z=1; PAINTER_PID=""; STREAM_CURL=""; STREAM_T0=0; STREAM_FAILS=0; STREAM_OFF_UNTIL=0
+stream_probe() {  # once per dashboard run: 0 = this Kindle can paint a stream (logs the framebuffer it found)
+    [ -n "$STREAM_OK" ] && { [ "$STREAM_OK" = 1 ]; return; }
+    STREAM_OK=0
+    [ "$MIRROR_STREAM" = auto ] || return 1
+    luajit_ready || { log "mirror stream: off (no $LUAJIT: KOReader's luajit paints the stream)"; return 1; }
+    painter_lua > "$BASE/painter.lua"
+    sp_out="$("$BASE/luajit" "$BASE/painter.lua" probe 2>&1 | head -n 1)"; sp_rc=$?
+    case "$sp_out" in "fb "*) ;; *) sp_rc=5 ;; esac
+    case "$sp_out" in *"not a framebuffer"*|*"cannot"*|*"unexpected"*) sp_rc=5 ;; esac
+    if [ "$sp_rc" -ne 0 ]; then log "mirror stream: off ($sp_out)"; return 1; fi
+    case "$sp_out" in *"zlib yes"*) STREAM_Z=1 ;; *) STREAM_Z=0 ;; esac
+    log "mirror stream: available ($sp_out)"
+    STREAM_OK=1
+}
+stream_start() {  # $1 orientation. 0 = a stream now paints the mirror
+    [ "$SCREEN_ON" = 1 ] && [ "$SERVER_MODE" = screen ] && [ -z "$LOCAL_DIR" ] || return 1
+    case "$URL" in */frame.png) ;; *) return 1 ;; esac
+    [ "$STREAM_OFF_UNTIL" -le "$(date +%s)" ] || return 1
+    stream_probe || return 1
+    paint_wait
+    rm -f "$CACHE/stream.hdr" "$CACHE/stream.err" "$CACHE/stream.etag" "$CACHE/stream.stats" "$CACHE/stream.fifo"
+    mkfifo "$CACHE/stream.fifo" 2>/dev/null || return 1
+    set -- -sS -N -A "inkdock/$INKDOCK_VERSION" --proto '=https' --proto-redir '=https' --max-redirs 0 --tlsv1.2 -H "@$HDR_FILE" \
+        -D "$CACHE/stream.hdr" --connect-timeout 8 --max-time 900 "--" "${URL%/frame.png}/stream?o=$1&f=$FLIP&z=$STREAM_Z"
+    [ -n "$ETAG_CUR" ] && set -- -H "If-None-Match: $ETAG_CUR" "$@"   # what the screen shows: the host sends only what differs
+    [ -n "$CA_FILE" ] && set -- --cacert "$CA_FILE" "$@"
+    if [ "$LINK" = tailnet ]; then
+        [ -n "$TS_HOST_CUR" ] || { rm -f "$CACHE/stream.fifo"; return 1; }
+        s_hp="${URL#https:}"; s_hp="${s_hp#/}"; s_hp="${s_hp#/}"; s_hp="${s_hp%%/*}"; case "$s_hp" in *:*) ;; *) s_hp="$s_hp:443" ;; esac
+        set -- --socks5-hostname "127.0.0.1:$TS_PORT" --connect-to "$s_hp:$TS_HOST_CUR:${s_hp##*:}" "$@"
+    fi
+    "$BASE/luajit" "$BASE/painter.lua" run "$$" "$CACHE/stream.etag" "$CACHE/stream.stats" "$MIRROR_FAST" "$MIRROR_SETTLE" \
+        < "$CACHE/stream.fifo" >/dev/null 2>&1 &
+    PAINTER_PID=$!
+    "$CURL" "$@" > "$CACHE/stream.fifo" 2>"$CACHE/stream.err" &
+    STREAM_CURL=$!; STREAM_T0="$(date +%s)"
+    return 0
+}
+stream_alive() { [ -n "$PAINTER_PID" ] && kill -0 "$PAINTER_PID" 2>/dev/null; }
+stream_stop() {  # end the stream (if any): the caller is about to paint, fetch or show the menu
+    [ -n "$PAINTER_PID" ] || return 0
+    kill "$PAINTER_PID" "$STREAM_CURL" 2>/dev/null
+    stream_reap stopped
+}
+stream_check() {  # 0 = still painting; 1 = it ended by itself (logged); ordinary fetches take over and start the next one
+    [ -n "$PAINTER_PID" ] || return 1
+    kill -0 "$PAINTER_PID" 2>/dev/null && return 0
+    kill "$STREAM_CURL" 2>/dev/null
+    stream_reap ended
+    return 1
+}
+stream_reap() {  # $1 stopped | ended: collect both processes, note what the screen shows, decide whether to try again
+    wait "$PAINTER_PID" 2>/dev/null; sr_prc=$?
+    wait "$STREAM_CURL" 2>/dev/null; sr_crc=$?
+    PAINTER_PID=""; STREAM_CURL=""; rm -f "$CACHE/stream.fifo"
+    sr_now="$(date +%s)"; sr_secs=$(( sr_now - STREAM_T0 ))
+    sr_code=""; [ -s "$CACHE/stream.hdr" ] && read -r sr_p sr_code sr_r < "$CACHE/stream.hdr"
+    sr_st="$(tail -n 1 "$CACHE/stream.stats" 2>/dev/null)"
+    sr_n="${sr_st#updates=}"; sr_n="${sr_n%% *}"; is_uint "$sr_n" || sr_n=0
+    sr_end="${sr_st##*end=}"; [ -n "$sr_st" ] || sr_end=""
+    if [ "$sr_n" -gt 0 ]; then   # the stream painted: current.png is older than the screen; the ETag says which picture it shows, if whole
+        CUR_STALE=1; partials_since_full=$(( partials_since_full + 1 ))
+        if [ -s "$CACHE/stream.etag" ]; then read -r ETAG_CUR < "$CACHE/stream.etag"; else ETAG_CUR=""; fi
+    fi
+    case "$sr_prc" in
+        5|6|7) STREAM_OK=0; log "mirror stream: off for this run (painter rc=$sr_prc: $sr_end)"; return 0 ;;
+    esac
+    if [ "$1" = stopped ] || [ "$sr_end" = age ] || [ "$sr_end" = view ] || [ "$sr_secs" -ge 30 ]; then
+        STREAM_FAILS=0
+        [ "$sr_secs" -ge 20 ] && log "mirror stream: ${sr_secs} s, $sr_st"   # (short ones end with every tap: not logged)
+        return 0
+    fi
+    # ended by itself within 30 s: an older host (404), a dropped connection, a broken message
+    STREAM_FAILS=$(( STREAM_FAILS + 1 ))
+    sr_err=""; [ -s "$CACHE/stream.err" ] && sr_err="$(head -c 120 "$CACHE/stream.err" 2>/dev/null | tr '\n\r' '  ')"
+    if [ "$sr_code" = 404 ]; then STREAM_OFF_UNTIL=$(( sr_now + 600 )); log "mirror stream: this host does not stream (older InkDock, or [screen] stream = false); ordinary pictures for 10 min"
+    elif [ "$STREAM_FAILS" -ge 3 ]; then STREAM_OFF_UNTIL=$(( sr_now + 600 )); STREAM_FAILS=0; log "mirror stream: failed 3 times (http ${sr_code:-none}, curl rc=$sr_crc${sr_err:+: $sr_err}; ${sr_end:-no painter stats}); ordinary pictures for 10 min"
+    else log "mirror stream ended after ${sr_secs} s (http ${sr_code:-none}, curl rc=$sr_crc${sr_err:+: $sr_err}; ${sr_end:-no painter stats})"; fi
+    return 0
+}
+
+# ---- mirror paints without the stream: KOReader's fbink (MIRROR_PAINT) -------------------------------
+# eips refreshes with its own (slow, full-quality) waveform. In the mirror, while the display keeps changing, fbink paints with the fast
+# DU waveform instead, and one MIRROR_SETTLE repaint follows once nothing changed for MIRROR_SETTLE_SECONDS.
+FBINK_OK=""; FBINK_LIB=""; MIRROR_SETTLE_AT=0; MIRROR_SETTLE_REQ=0
+fbink_run() { if [ -n "$FBINK_LIB" ]; then LD_LIBRARY_PATH="$FBINK_LIB" "$BASE/fbink" "$@"; else "$BASE/fbink" "$@"; fi; }
+fbink_probe() {  # once per dashboard run: 0 = fbink (copied into RAM) runs here; logs which Kindle it says this is
+    [ -n "$FBINK_OK" ] && { [ "$FBINK_OK" = 1 ]; return; }
+    FBINK_OK=0
+    [ "$MIRROR_PAINT" = auto ] || return 1
+    if [ ! -x "$BASE/fbink" ]; then
+        [ -x "$FBINK" ] || { log "mirror paints: eips (no $FBINK: KOReader's fbink paints the mirror faster)"; return 1; }
+        cp -f "$FBINK" "$BASE/fbink.tmp" 2>/dev/null && chmod +x "$BASE/fbink.tmp" && mv -f "$BASE/fbink.tmp" "$BASE/fbink" || { rm -f "$BASE/fbink.tmp"; return 1; }
+    fi
+    fp_out="$(fbink_run -e 2>/dev/null)"
+    if [ -z "$fp_out" ]; then FBINK_LIB="${FBINK%/*}/libs"; fp_out="$(fbink_run -e 2>/dev/null)"; fi
+    [ -n "$fp_out" ] || { FBINK_LIB=""; log "mirror paints: eips (fbink -e printed nothing here)"; return 1; }
+    fp_dev="$(printf '%s\n' "$fp_out" | tr ';' '\n' | awk -F= '$1 ~ /^device(Name|Codename|Platform|Id)$/ { gsub(/[^A-Za-z0-9 ._-]/, "", $2); printf "%s=%s ", $1, $2 }')"
+    log "mirror paints: fbink (${MIRROR_FAST} while it changes, ${MIRROR_SETTLE} once still${FBINK_LIB:+; with the KOReader libs}); ${fp_dev:-device not named}"
+    FBINK_OK=1
+}
+fbink_img() {  # $1 waveform (du, gl16, ...), $2 picture, [$3 x $4 y]: 0 = painted
+    fi_w="$(printf '%s' "$1" | tr a-z A-Z)"
+    if [ -n "$3" ]; then fbink_run -q -W "$fi_w" -g "file=$2,x=$3,y=$4" >/dev/null 2>&1; else fbink_run -q -W "$fi_w" -g "file=$2" >/dev/null 2>&1; fi
+}
+mirror_fast() { [ "$SCREEN_ON" = 1 ] && [ "$IN_MENU" != 1 ] && fbink_probe; }
+mirror_settle_arm() { [ "$MIRROR_SETTLE_SECONDS" -gt 0 ] && MIRROR_SETTLE_AT=$(( $(date +%s) + MIRROR_SETTLE_SECONDS )); return 0; }
+mirror_settle_due() {  # $1 = now. 0 = repainted in 16 greys; 2 = the screen shows pieces: the caller fetches the whole picture for it
+    [ "$MIRROR_SETTLE_AT" -gt 0 ] && [ "$1" -ge "$MIRROR_SETTLE_AT" ] || return 1
+    MIRROR_SETTLE_AT=0
+    [ "$SCREEN_ON" = 1 ] && [ -z "$PAINTER_PID" ] || return 1
+    MIRROR_SETTLE_REQ=1
+    if [ "$CUR_STALE" = 1 ]; then REGION_FULL_NEXT=1; return 2; fi
+    paint partial
+    return 0
+}
+
 # Timestamps for the "tap timing" log line: /proc/uptime read by the shell itself (no process), in centiseconds; empty where missing.
 UPTIME_FILE="${INKDOCK_UPTIME:-/proc/uptime}"
 cs_now() {
@@ -1503,8 +1910,8 @@ view_xy() {  # $1 raw X, $2 raw Y -> VX VY = that spot on the screen as the view
     return 0
 }
 
-bus_tap_hit() {  # 0 if the finger landed inside the view's tap zone: the bus map, the calendar's toggle, Claude's buttons, the mirror's zoom area (VX/VY = the tap, per-mille)
-    case "$SERVER_MODE" in bus|calendar|claude|screen) ;; *) return 1 ;; esac
+bus_tap_hit() {  # 0 if the finger landed inside a host tap zone: bus, calendar, Claude, screen-mirror zoom, or Performance source buttons
+    case "$SERVER_MODE" in bus|calendar|claude|screen|performance) ;; *) return 1 ;; esac
     [ -n "$SERVER_HOTSPOT" ] || return 1
     [ -n "$TX" ] && [ -n "$TY" ] && view_xy "$TX" "$TY" || return 1
     set -- $SERVER_HOTSPOT
@@ -1558,12 +1965,58 @@ handoff_fresh() {  # 0 while a hop is under way (the auto watcher then starts no
     if is_uint "$hf_t" && [ $(( $(date +%s) - hf_t )) -lt 60 ]; then return 0; fi
     rm -f "$STATE/handoff"; return 1
 }
+# Power and the cable, looked at on every slice of the wait (DOCK_ONLY profiles). With a WIRELESS_PROFILE on the Kindle, losing the
+# computer on the cable no longer ends the dashboard: unplugged (on battery) for DOCK_GRACE, or the cable profile left on a power-only
+# charger (no USB carrier) with no pictures for CHARGER_GRACE, it hands over to the wireless profile (the same hop as the mirror's, no
+# home screen in between). The wireless profile stays up on battery until BATTERY_MIN %, and ends once it is plugged in again, so the
+# auto watcher picks the cable (a computer) or the wireless profile again (a charger). Without one: the old behaviour.
+batt_level() {  # battery %, or nothing when it cannot be read
+    bl_v="${INKDOCK_BATT:-$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)}"
+    is_uint "$bl_v" && echo "$bl_v"
+}
+wireless_ok() { [ "$WIRELESS_PROFILE" != none ] && [ -r "$BASE/$WIRELESS_PROFILE.conf" ]; }
+wireless_hop() {  # $1 = why (for the log)
+    HANDOFF_TO="$WIRELESS_PROFILE"; HOP_NOW=1; HOP_KIND=wireless; SCREEN_ON=0; handoff_mark
+    log "$1: continuing on '$WIRELESS_PROFILE' (wireless)"
+}
+on_battery=0; batt_next=0
+power_step() {  # $1 = now. 0 = carry on; 1 = end this loop (the screen goes back, or a hop was set up)
+    [ "$DOCK_ONLY" = yes ] || return 0
+    is_docked; ps_d=$?
+    if [ "$ps_d" -eq 1 ]; then
+        [ "$undocked_since" -eq 0 ] && undocked_since="$1"
+        if wireless_ok && [ "$PROFILE" = "$WIRELESS_PROFILE" ]; then
+            if [ "$on_battery" -eq 0 ]; then on_battery=1; batt_next=0; log "on battery: the wireless dashboard stays up (until ${BATTERY_MIN}%)"; fi
+            if [ "$1" -ge "$batt_next" ]; then
+                batt_next=$(( $1 + 60 ))
+                ps_b="$(batt_level)"
+                if [ -n "$ps_b" ] && [ "$ps_b" -lt "$BATTERY_MIN" ]; then
+                    log "battery at ${ps_b}% (below ${BATTERY_MIN}%): giving the screen back"; return 1
+                fi
+            fi
+            return 0
+        fi
+        [ $(( $1 - undocked_since )) -ge "$DOCK_GRACE" ] || return 0
+        if wireless_ok; then wireless_hop "unplugged"; return 1; fi
+        log "undocked: giving the screen back"; return 1
+    fi
+    undocked_since=0
+    if [ "$ps_d" -eq 0 ] && [ "$on_battery" -eq 1 ]; then
+        on_battery=0; log "plugged in again: ending the wireless dashboard so the cable or the charger decides"; return 1
+    fi
+    # docked, cable profile, no pictures: a computer that stopped answering keeps its carrier; a charger never had one
+    if [ "$ps_d" -eq 0 ] && [ "$LINK" = usb ] && [ -z "$LOCAL_DIR" ] && wireless_ok && [ "$fail_since" -gt 0 ] \
+       && [ $(( $1 - fail_since )) -ge "$CHARGER_GRACE" ] && [ "$(cat "$USB_CARRIER" 2>/dev/null)" = 0 ]; then
+        wireless_hop "no computer on the cable (a charger) and no pictures for $(( $1 - fail_since ))s"; return 1
+    fi
+    return 0
+}
 screen_leave() {
     if [ -n "$MIRROR_BACK" ]; then   # this mirror was a hop from the Mac: go back there
         HANDOFF_TO="$MIRROR_BACK"; HOP_NOW=1; HOP_KIND=back; SCREEN_ON=0; handoff_mark
         log "screen mirror off: back to '$MIRROR_BACK'"; return 0
     fi
-    SCREEN_ON=0
+    SCREEN_ON=0; MIRROR_SETTLE_AT=0; MIRROR_SETTLE_REQ=0
     [ "$TAP_FLASH" = yes ] && force_full=1
     VIEW_PREVIEW=1; NAV_FETCH=1; TAP_FROM=""   # the Kindle's own copy of the carousel view goes up at once
     nth_mode_v "$idx"; log "screen mirror off (tap raw x=${TX:-?} y=${TY:-?} $orient) -> $NTH"
@@ -1638,6 +2091,10 @@ wait_gesture() {  # $1 seconds -> GESTURE = none|tap|swipe|rotate|mirror|exit|pi
         [ "$g_left" -gt 0 ] || { touch_done; return 0; }
         touch_batch "$g_left" || continue
         touch_scan || continue
+        if [ "$g_l" != 1 ]; then   # no finger: maybe the watch's wake-up, or the stream ended
+            if [ -n "$WATCH_PID" ] && ! kill -0 "$WATCH_PID" 2>/dev/null; then touch_done; return 0; fi
+            if [ -n "$PAINTER_PID" ] && ! kill -0 "$PAINTER_PID" 2>/dev/null; then touch_done; return 0; fi
+        fi
     done
     cs_now; TAP_CS="$CS"
     g_now="$(date +%s)"
@@ -1842,7 +2299,7 @@ refresh_for() {  # seconds until the next fetch for the mode just fetched
 
 run_loop() {
     trap 'exit 0' INT TERM
-    trap 'paint_wait; watch_stop; grab_stop; ts_stop; air_restore; release_screen; persist_state; if [ "$FILES_REQ" = 1 ]; then usb_drive_mode; elif [ -z "$HANDOFF_TO" ]; then usb_net_off; fi; purge_crash_reports; rm -f "$STATE/$PROFILE.pid"; handoff_spawn' EXIT
+    trap 'paint_wait; stream_stop; watch_stop; grab_stop; ts_stop; air_restore; release_screen; persist_state; if [ "$FILES_REQ" = 1 ]; then usb_drive_mode; elif [ -z "$HANDOFF_TO" ]; then usb_net_off; fi; purge_crash_reports; rm -f "$STATE/$PROFILE.pid"; handoff_spawn' EXIT
     n_modes="$(mode_count)"
     idx="$(cat "$STATE/$PROFILE.mode" 2>/dev/null)"; is_uint "$idx" && [ "$idx" -ge 1 ] && [ "$idx" -le "$n_modes" ] || idx=1
     orient="$(cat "$STATE/$PROFILE.orient" 2>/dev/null)"; case "$orient" in landscape|portrait) ;; *) orient="$ORIENTATION" ;; esac
@@ -1875,6 +2332,7 @@ run_loop() {
             if [ "$TAP_PENDING" != 1 ] && view_preview "$slot"; then PREVIEW_TIMED=1; fi   # (TAP_PRE_CS is stamped when that paint ends)
         fi
         [ "$UI_FREEZE" = yes ] || purge_crash_reports   # a frozen (not stopped) reader files no crash reports; start-up and the EXIT trap still purge
+        stream_stop   # (first: it may change ETAG_CUR / CUR_STALE, which the region request below depends on)
         region_wanted "$(date +%s)"
         fl_auto "$(date +%s)"
         watch_stop
@@ -1942,20 +2400,18 @@ run_loop() {
         if [ "$wait_s" -ge 60 ]; then deadline=$(( (now / 60 + wait_s / 60) * 60 ))   # land on minute marks (clock mode)
         else deadline=$(( now + wait_s )); fi
         awake_until=$(( now + AWAKE_SECONDS ))
-        [ "$fail_n" -eq 0 ] && watch_start "$mode" "$orient"
+        if [ "$fail_n" -eq 0 ]; then stream_start "$orient" || watch_start "$mode" "$orient"; fi
         while :; do
             now="$(date +%s)"
+            if [ -n "$PAINTER_PID" ]; then   # the mirror's stream paints by itself: no fallback refresh while it runs
+                stream_check || break
+                [ "$now" -lt "$deadline" ] || deadline=$(( now + 10 ))
+            fi
             [ "$now" -lt "$deadline" ] || break
             if [ "$MAX_HOURS" -gt 0 ] && [ $(( now - start_ts )) -ge $(( MAX_HOURS * 3600 )) ]; then
                 log "MAX_HOURS reached, giving the screen back"; : > "$STATE/$PROFILE.nostart"; return 0
             fi
-            if [ "$DOCK_ONLY" = yes ]; then   # unplugged for DOCK_GRACE s -> behave like a normal Kindle again
-                is_docked; dk=$?
-                if [ "$dk" -eq 1 ]; then
-                    [ "$undocked_since" -eq 0 ] && undocked_since="$now"
-                    if [ $(( now - undocked_since )) -ge "$DOCK_GRACE" ]; then log "undocked: giving the screen back"; return 0; fi
-                else undocked_since=0; fi
-            fi
+            power_step "$now" || return 0   # unplugged / on a charger: continue wirelessly (or, without a wireless profile, be a normal Kindle again)
             if [ "$LINK" = usb ] && [ "$LINK_CHECK_SECONDS" -gt 0 ] && [ "$now" -ge "$link_check_at" ]; then
                 link_check_at=$(( now + LINK_CHECK_SECONDS )); link_check "$now"
             fi
@@ -1963,6 +2419,7 @@ run_loop() {
             fl_auto "$now"
             if deep_due "$now"; then DEEP_REQ=1; force_full=1; last_deep="$now"; log "nightly deep clean"; break; fi
             tap_clean_due "$now"; case "$?" in 0) continue ;; 2) break ;; esac
+            mirror_settle_due "$now"; case "$?" in 0) continue ;; 2) break ;; esac
             if [ "$cycle_at" -gt 0 ] && [ "$now" -ge "$cycle_at" ] && [ "$SCREEN_ON" != 1 ]; then
                 next_idx="$(next_mode_index next "$idx" 2>/dev/null)"
                 is_uint "$next_idx" && idx="$next_idx"
@@ -1984,14 +2441,23 @@ run_loop() {
                 cs=$(( TAP_CLEAN_AT - now )); [ "$cs" -lt 1 ] && cs=1
                 [ "$slice" -gt "$cs" ] && slice="$cs"
             fi
-            [ -n "$WATCH_PID" ] && [ "$slice" -gt 1 ] && slice=1   # a change watch is open: look at it every second
+            if [ "$MIRROR_SETTLE_AT" -gt 0 ]; then   # ... and for the mirror's 16-grey repaint
+                cs=$(( MIRROR_SETTLE_AT - now )); [ "$cs" -lt 1 ] && cs=1
+                [ "$slice" -gt "$cs" ] && slice="$cs"
+            fi
+            ws_s=1; [ -n "$SERVER_REST" ] && ws_s=5   # (resting: every 5 s is soon enough to notice someone came back)
+            [ -n "$PAINTER_PID" ] && ws_s=1
+            { [ -n "$WATCH_PID" ] || [ -n "$PAINTER_PID" ]; } && [ "$slice" -gt "$ws_s" ] && slice="$ws_s"   # a watch or a stream is open
             wait_gesture "$slice"
+            if [ "$GESTURE" != none ] && [ -n "$SERVER_REST" ]; then   # a touch while resting: light back up now, and tell the host soon
+                rest_end; [ "$deadline" -gt $(( now + 2 )) ] && deadline=$(( now + 2 ))
+            fi
             if [ "$GESTURE" = none ] && watch_poll; then break; fi   # the host has a new picture (no log line: it can happen often)
             case "$GESTURE" in
                 tap)    if bus_tap_hit; then   # a tap on the bus map goes to the host first: on a stop it picks it, on empty map it navigates
                             TAP_QS="&tx=$VX&ty=$VY"; TAP_PENDING=1
                             tap_side; TAP_SIDE="$SIDE"
-                            if [ "$SCREEN_ON" != 1 ] && [ "$(nth_mode "$idx")" = auto ]; then   # stay on this view (bus stop up / calendar toggled) instead of drifting off
+                            if [ "$SERVER_MODE" != performance ] && [ "$SCREEN_ON" != 1 ] && [ "$(nth_mode "$idx")" = auto ]; then   # bus/calendar interactions stay put; a Performance source choice does not pin the Auto view
                                 bus_idx="$(mode_index "$SERVER_MODE" 2>/dev/null)"
                                 is_uint "$bus_idx" && { idx="$bus_idx"; echo "$idx" > "$STATE/$PROFILE.mode"; }
                                 auto_pause_start "$(date +%s)"
@@ -2016,6 +2482,7 @@ run_loop() {
                         break ;;
                 exit)   log "exit gesture"; : > "$STATE/$PROFILE.nostart"; return 0 ;;   # off until unplugged and re-docked
                 swipe)  log "swipe down -> Control Center"
+                        stream_stop   # the menu is painted over the mirror: nothing else may paint meanwhile
                         menu_loop
                         case "$MENU_RESULT" in
                             exit)    log "menu: exit"; : > "$STATE/$PROFILE.nostart"; return 0 ;;
@@ -2191,7 +2658,7 @@ auto_watch_loop() {  # costs ~nothing while idle: a few shell commands every few
         # a dashboard that died without cleaning up would leave the stock UI frozen (and Tailscale running): clean up after it
         if [ -f "$STATE/ts.pid" ] && ! loop_alive "$AUTO_WIFI"; then ts_stop; fi
         if ! loop_alive "$AUTO_PC" && ! loop_alive "$AUTO_MAC" && ! loop_alive "$AUTO_WIFI" && ! handoff_fresh; then grab_orphan; air_recover; fi
-        if [ -f "$STATE/ui.frozen" ] && ! loop_alive "$AUTO_PC" && ! loop_alive "$AUTO_MAC" && ! loop_alive "$AUTO_WIFI"; then
+        if [ -f "$STATE/ui.frozen" ] && ! loop_alive "$AUTO_PC" && ! loop_alive "$AUTO_MAC" && ! loop_alive "$AUTO_WIFI" && ! handoff_fresh; then   # (not while one dashboard hands over to the next)
             # (a refresh leaves the UI frozen on purpose while the computer syncs; give the new dashboard 90 s to start)
             is_docked; ou=$?
             [ -f "$STATE/ui.orphan" ] || date +%s > "$STATE/ui.orphan"
@@ -2275,6 +2742,13 @@ diag() {  # facts about this Kindle, written where you can read them over USB
         echo "--- panel"; echo "  profile PANEL_W x PANEL_H = ${PANEL_W}x${PANEL_H}"
         echo "  framebuffer: $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null) (virtual; the visible part is what eips reports below)"; "$EIPS" -i 2>&1 | grep -i -E 'xres|yres' | head -4 | sed 's/^/  /'
         grep -E 'Name=' /proc/bus/input/devices 2>/dev/null
+        echo "--- eips usage"; "$EIPS" 2>&1 | head -n 40 | sed 's/^/  /'
+        echo "--- fbink (KOReader's; the mirror's painter without the stream)"
+        if [ -x "$FBINK" ]; then "$FBINK" -e 2>&1 | tr ';' '\n' | grep -E '^(device|view|screen)' | sed 's/^/  /'
+            [ -n "$(LD_LIBRARY_PATH="${FBINK%/*}/libs" "$FBINK" -e 2>/dev/null)" ] && echo "  runs with KOReader's libs: yes"
+        else echo "  $FBINK MISSING"; fi
+        echo "--- mirror stream painter"
+        if luajit_ready; then painter_lua > "$BASE/painter.lua"; echo "  $("$BASE/luajit" "$BASE/painter.lua" probe 2>&1 | head -n 1)"; else echo "  no $LUAJIT"; fi
         echo "--- /tmp"; df -k /tmp 2>&1 | tail -1
         for c in "$BASE"/*.conf; do
             [ -f "$c" ] || continue

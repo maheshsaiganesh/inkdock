@@ -359,7 +359,8 @@ def run(hub, token: str, ip: str, port: int, cert: str, key: str, *, auto_eject:
                             tn_httpd = None
                 if idle_exit > 0 and httpd is None:
                     last_req = getattr(hub, "last_req", None)
-                    if time.time() - max(started, last_req[0] if last_req else 0.0) >= idle_exit:
+                    # the other computer reading this one's stats (Performance from either computer) keeps it up too
+                    if time.time() - max(started, last_req[0] if last_req else 0.0, getattr(hub, "last_peer", 0.0)) >= idle_exit:
                         log(f"wired: no Kindle on the cable and no request for {idle_exit:.0f} s; stopping (the watcher starts it again)")
                         return
                 if auto_eject:

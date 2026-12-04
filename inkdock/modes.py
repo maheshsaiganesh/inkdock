@@ -38,7 +38,14 @@ class Ctx:
     bus_pick: str | None = None   # key of the tapped stop group (inkdock.bus.Cluster.key) the bus view shows predictions for
     cal_view: str = "day"   # Calendar tab: which of day|week|agenda|assignments is showing
     claude: object | None = None   # inkdock.claude_state.Snapshot for the Claude view
+    task_provider: str = "claude" # selected source in the shared Claude / Codex task view
+    task_switch: bool = False     # show the provider selector when both have active sessions
     screen: object | None = None   # inkdock.screen.Screen for the screen-mirror view
+    source_label: str = ""   # Performance: after "PC STATS" / "MAC STATS", e.g. "AUTO" or "MAC ASLEEP" (inkdock/activity.py)
+    perf_sources_available: bool = False   # both PC and Mac have fresh Performance readings: show the temporary source selector
+    perf_source: str = "pc"   # source currently drawn: pc | mac
+    perf_source_setting: str = "auto"   # persistent setting: auto | pc | mac
+    perf_override_seconds: int = 0   # time left on a Kindle-selected temporary source override
     size_override: tuple[int, int] | None = None   # render a view into a smaller canvas (the Calendar tab puts its toggle above it)
 
     @property

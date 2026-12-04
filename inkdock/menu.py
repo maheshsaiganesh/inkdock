@@ -144,6 +144,7 @@ def render_lost(landscape: bool, flip: bool = False) -> bytes:
 HOPS = {   # shown while one dashboard hands over to another (the screen mirror's hop): the stock UI stays frozen behind it
     "pc": ("Opening the PC screen", "Connecting to the PC over Tailscale", "This takes 5 to 30 seconds."),
     "back": ("Back to the dashboard", "Reconnecting to the Mac", "One moment."),
+    "wireless": ("Continuing over Wi-Fi", "No computer on the cable: reaching it over Tailscale", "This takes 5 to 30 seconds."),
 }
 
 

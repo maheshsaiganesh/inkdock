@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass
@@ -263,11 +265,75 @@ def fetch(cfg: dict, first_day: date, ndays: int) -> CalendarData:
             data.events = [e for e in data.events if e.end > start and e.start < end]
         else:
             data = _from_raw(_fetch_eventkit_raw(start, end), tz)
+    return _filtered(cfg, data)
+
+
+def _filtered(cfg: dict, data: CalendarData) -> CalendarData:
+    ccfg = cfg.get("calendar", {})
     include, exclude = set(ccfg.get("include", [])), set(ccfg.get("exclude", []))
     data.events = [e for e in data.events if (not include or e.calendar in include) and e.calendar not in exclude]
     rinc, rexc = set(ccfg.get("reminder_lists", [])), set(ccfg.get("exclude_reminder_lists", []))
     data.reminders = [r for r in data.reminders if (not rinc or r.list in rinc) and r.list not in rexc]
     return data
+
+
+# ---- peer: the Mac answers the PC directly over Tailscale (inkdock/peer.py) --------------------------
+
+PEER_REFRESH_AFTER = 60.0     # the Mac re-reads EventKit in the background when its live cache is older than this
+PEER_MAX_AGE = 1800.0         # an older live cache is not offered at all (the PC then reads the synced snapshot)
+_peer_lock = threading.Lock()
+_peer_busy = False
+
+
+def peer_raw(cfg: dict) -> dict | None:
+    """Mac only: the newest EventKit reading for the other computer, or None. Never waits for EventKit: a cache older than
+    PEER_REFRESH_AFTER is still answered while ONE background re-read refreshes it for the next ask."""
+    global _peer_busy
+    if sys.platform != "darwin":
+        return None
+    try:
+        raw = json.loads(_live_cache_path().read_text(encoding="utf-8"))
+        age = time.time() - float(raw["generated"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raw, age = None, float("inf")
+    if age > PEER_REFRESH_AFTER:
+        with _peer_lock:
+            start = not _peer_busy
+            _peer_busy = True
+        if start:
+            threading.Thread(target=_peer_refresh, args=(cfg,), daemon=True, name="peer-calendar").start()
+    if raw is None or not 0 <= age <= PEER_MAX_AGE or not isinstance(raw.get("events"), list):
+        return None
+    if isinstance(raw.get("access"), dict) and raw["access"].get("events") is False:
+        return None
+    return {k: raw[k] for k in ("events", "reminders", "access", "generated") if k in raw}
+
+
+def _peer_refresh(cfg: dict) -> None:
+    global _peer_busy
+    try:
+        tz = _tz(cfg)
+        start = datetime.combine(datetime.now(tz).date() - timedelta(days=8), dtime.min, tz)
+        end = start + timedelta(days=78)
+        raw = _fetch_eventkit_raw(start, end)
+        if not (isinstance(raw.get("access"), dict) and raw["access"].get("events") is False):
+            raw["generated"] = time.time()
+            _write_json(_live_cache_path(), {**raw, "window": [start.timestamp(), end.timestamp()]})
+    except Exception:
+        pass   # the next ask tries again; the PC meanwhile keeps reading the synced snapshot
+    finally:
+        with _peer_lock:
+            _peer_busy = False
+
+
+def from_peer(cfg: dict, raw: dict, first_day: date, ndays: int) -> CalendarData:
+    """The PC: the Mac's answer turned into the same CalendarData the snapshot gives, with the same filters."""
+    tz = _tz(cfg)
+    start = datetime.combine(first_day, dtime.min, tz)
+    end = start + timedelta(days=ndays)
+    data = _from_raw(raw, tz)
+    data.events = [e for e in data.events if e.end > start and e.start < end]
+    return _filtered(cfg, data)
 
 
 def events_by_day(events: list[Event], first_day: date, ndays: int) -> dict[date, list[Event]]:

@@ -159,7 +159,7 @@ transit data), and every tap goes through the same code a real tap reaches. MP4 
 
 ## Quick start
 
-**You need:** a jailbroken Kindle ([how](docs/INSTALL.md#0-jailbreak-the-kindle)), its USB cable, a Windows 10/11 PC or a Mac, and
+**You need:** a jailbroken Kindle ([how](https://kindlemodding.org/jailbreaking/index.html)), its USB cable, a Windows 10/11 PC or a Mac, and
 [Python 3.11+](https://www.python.org/downloads/).
 
 **macOS**
@@ -187,7 +187,7 @@ tap **InkDock** in the Kindle's library. A one-time network step (one admin prom
 
 | | |
 |---|---|
-| **Kindle** | Jailbroken, firmware 5.x, with scriptlet support ([Kindle Modding](https://kindlemodding.org/jailbreaking/)). Tested daily on a **Paperwhite 3**; 15 other models have their screen sizes built in and are expected to work ([list and status](docs/KINDLE-MODELS.md)). The Kindle side is a POSIX shell script, so it runs on both `kindlepw2` and `kindlehf` (armhf) firmware. |
+| **Kindle** | Jailbroken, firmware 5.x, with scriptlet support ([Kindle Modding](https://kindlemodding.org/jailbreaking/index.html)). Tested daily on a **Paperwhite 3**; 15 other models have their screen sizes built in and are expected to work ([list and status](docs/KINDLE-MODELS.md)). The Kindle side is a POSIX shell script, so it runs on both `kindlepw2` and `kindlehf` (armhf) firmware. |
 | **Windows 10/11** | Full support: cable link, PC sensors, FPS / frame pacing, screen mirror, control panel |
 | **macOS** (Apple silicon or Intel) | Full support: cable link, Mac sensors, Apple Calendar + Reminders, control panel |
 | **Linux (Untested)** | Previews and the frame server; the cable helpers are Windows/macOS only |
@@ -196,7 +196,7 @@ tap **InkDock** in the Kindle's library. A one-time network step (one admin prom
 
 | Guide | |
 |---|---|
-| [Install](docs/INSTALL.md) | Jailbreak prerequisites, Windows and Mac setup, first run, updating, uninstalling |
+| [Install](docs/INSTALL.md) | Prerequisites, Windows and Mac setup, first run, updating, uninstalling |
 | [Configuration](docs/CONFIGURATION.md) | Weather, calendar sources, Canvas, buses, PC sensors and FPS, Claude Code, the screen mirror |
 | [Kindle models](docs/KINDLE-MODELS.md) | Supported models, touch calibration, reporting a model |
 | [Wireless](docs/WIRELESS.md) | The Kindle over Tailscale, away from the cable |

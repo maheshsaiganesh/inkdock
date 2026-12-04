@@ -2,7 +2,7 @@
 
 About 20 minutes the first time. You need:
 
-* a **jailbroken Kindle** on firmware 5.x ([step 0](#0-jailbreak-the-kindle)),
+* a **jailbroken Kindle** on firmware 5.x ([how to jailbreak](https://kindlemodding.org/jailbreaking/index.html)),
 * a **Windows 10/11 PC or a Mac**, with Python 3.11 or newer,
 * the Kindle's **USB cable** (a data cable, not a charge-only one).
 
@@ -13,9 +13,8 @@ Nothing in this guide changes the Kindle's system files. Everything lives in one
 
 ## 0. Jailbreak the Kindle
 
-InkDock needs a jailbreak that lets you **run `.sh` scriptlets from the Kindle's library** (tap a "book" and it runs as
-a script). Use the current method for your model and firmware from the community guide at **<https://kindlemodding.org>**
-(for example WinterBreak on firmware 5.16.x and older, with the hotfix installed so it survives updates).
+Follow the Kindle Modding jailbreak guide: **<https://kindlemodding.org/jailbreaking/index.html>**. InkDock needs a jailbreak that can run `.sh` scriptlets from the
+Kindle's library.
 
 Recommended, but optional: install **KOReader** through the jailbreak's package manager. The dashboard borrows its `luajit` to
 take the touchscreen exclusively, so taps never reach the frozen Kindle UI underneath. Without KOReader everything still works.
