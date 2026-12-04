@@ -949,7 +949,8 @@ class Menu(unittest.TestCase):
 
     def test_layout_and_screens(self):
         lines = menu.layout_lines()
-        self.assertEqual(len(lines), 20)  # 10 buttons x 2 orientations (the brightness bar is display-only)
+        self.assertEqual(len(lines), 24)  # 12 buttons (with PC / Mac) x 2 orientations (the brightness bar is display-only)
+        self.assertEqual({ln.split()[1] for ln in lines} >= {"use_pc", "use_mac"}, True)
         self.assertIn("reconnect", {ln.split()[1] for ln in lines})   # Reconnect PC
         self.assertEqual({ln.split()[1] for ln in lines if ln.startswith('landscape')}, {ln.split()[1] for ln in lines if ln.startswith('portrait')})
         self.assertIn("flip", {ln.split()[1] for ln in lines})
@@ -958,14 +959,14 @@ class Menu(unittest.TestCase):
             self.assertLess(int(x0), int(x1)); self.assertLess(int(y0), int(y1)); self.assertLessEqual(int(x1), 1000); self.assertLessEqual(int(y1), 1000)
         out = Path(tempfile.mkdtemp())
         files = menu.write_assets(out)
-        self.assertEqual(len(list((out / "menu").glob("*.png"))), 166)  # 136 menu screens (2 orientations x flipped or not x 17 brightness steps x airplane off/on) + 8 PC-button pieces (back / PC screen x 4) + 4 waiting + 4 no-signal + 12 hop screens (mirror there/back, wireless) + black/white (deep clean)
+        self.assertEqual(len(list((out / "menu").glob("*.png"))), 198)  # 136 menu screens (2 orientations x flipped or not x 17 brightness steps x airplane off/on) + 8 PC-button pieces (back / PC screen x 4) + 24 PC/Mac pieces (2 x showing/switch/retry x 4) + 4 waiting + 4 no-signal + 20 hop screens (mirror there/back, wireless, to the PC / Mac) + black/white (deep clean)
         # each PC-button piece covers exactly the button in the menu picture: pasted there, only the label differs
-        for f in (out / "menu").glob("btn-*.png"):
-            m = re.fullmatch(r"btn-(back|pcscreen)\.(landscape|portrait)(-f)?\.x(\d+)\.y(\d+)\.png", f.name)
+        for f in [*(out / "menu").glob("btn-*.png"), *(out / "menu").glob("use-*.png")]:
+            m = re.fullmatch(r"(?:btn-(?:back|pcscreen)|use-(?:pc|mac)-(?:showing|switch|retry))\.(landscape|portrait)(-f)?\.x(\d+)\.y(\d+)\.png", f.name)
             self.assertIsNotNone(m, f.name)
-            base = Image.open(out / "menu" / f"{m[2]}{m[3] or ''}.b0.a0.png").convert("L")
+            base = Image.open(out / "menu" / f"{m[1]}{m[2] or ''}.b0.a0.png").convert("L")
             piece = Image.open(f).convert("L")
-            x, y = int(m[4]), int(m[5])
+            x, y = int(m[3]), int(m[4])
             self.assertLessEqual(x + piece.width, base.width); self.assertLessEqual(y + piece.height, base.height)
             under = base.crop((x, y, x + piece.width, y + piece.height))
             self.assertEqual(under.getpixel((0, 0)), piece.getpixel((0, 0)))     # white margin around the button on both
@@ -3283,6 +3284,88 @@ class PresenceRest(unittest.TestCase):
             self.assertIsNone(get("").getheader("X-InkDock-Rest"))
         finally:
             httpd.shutdown(); httpd.server_close()
+class ComputersTest(unittest.TestCase):
+    """Which computers the Kindle can switch to (Control Center PC / Mac): this one, and the other one if it answered a ping lately."""
+
+    def _hub(self, host):
+        from inkdock.hub import Hub
+        from inkdock import config
+        h = Hub(config.load(ROOT / "config.example.toml"), use_mock=True, host=host)
+        h.mock = False   # (computers() reports only this computer for a --mock hub)
+        return h
+
+    def test_this_one_always_and_the_other_after_a_ping(self):
+        h = self._hub("mac")
+        asked = []
+
+        class Peer:
+            enabled = True
+
+            def ask(self, op, timeout=4.0):
+                asked.append(op)
+                return {"v": 1, "host": "pc"}
+        h.peer = Peer()
+        self.assertEqual(h.computers(), {"mac": True, "pc": False})   # never waits: the first check runs in the background
+        for _ in range(50):
+            if not getattr(h, "_peer_pinging", False) and asked:
+                break
+            time.sleep(0.02)
+        self.assertEqual(h.computers(), {"mac": True, "pc": True})
+        self.assertEqual(asked, ["ping"])                            # one check per PEER_PING_EVERY, not one per picture
+        h._peer_ok_at = time.monotonic() - h.PEER_PING_FRESH - 1
+        h._peer_ping_at = time.monotonic()
+        self.assertEqual(h.computers()["pc"], False)                  # an old answer no longer counts
+
+    def test_a_wrong_or_missing_answer_is_not_up(self):
+        h = self._hub("pc")
+
+        class Peer:
+            enabled = True
+
+            def ask(self, op, timeout=4.0):
+                return {"v": 1, "host": "pc"}   # (itself, a misconfigured peer)
+        h.peer = Peer()
+        h.computers()
+        time.sleep(0.2)
+        self.assertEqual(h.computers(), {"pc": True, "mac": False})
+        self.assertEqual(h.peer_ping(), {"v": 1, "host": "pc"})
+
+    def test_server_answers_ping_without_counting_it_as_use_and_sends_the_header(self):
+        import http.client
+        import ssl
+        from inkdock import server as srv
+
+        class P:
+            modes = ["weather"]
+            host = "mac"
+            noted = 0
+
+            def frame(self, mode, landscape, flip=False):
+                return b"png-bytes", 300
+
+            def peer_ping(self):
+                return {"v": 1, "host": "mac"}
+
+            def note_peer(self):
+                self.noted += 1
+
+            def computers(self):
+                return {"pc": True, "mac": True}
+        p = P()
+        httpd = srv.serve(p, "tok", "127.0.0.1", 0, peer_token="ptok") if "peer_token" in srv.serve.__code__.co_varnames else None
+        if httpd is None:
+            self.skipTest("this server has no peer token argument")
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        port = httpd.server_address[1]
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request("GET", "/frame.png?mode=weather&o=landscape", headers={"Authorization": "Bearer tok"})
+            r = c.getresponse(); r.read()
+            self.assertEqual(r.getheader("X-InkDock-Computers"), "pc=1 mac=1")
+        finally:
+            httpd.shutdown()
+
+
 class CoverTest(unittest.TestCase):
     """The library entry's cover: inline in the scriptlet, within the 6 header lines SH_Integration reads."""
 
@@ -6053,6 +6136,7 @@ class PerformanceSource(unittest.TestCase):
             def __init__(self): self.source, self.override, self.noted = None, None, 0
             def peer_sample(self): return {"v": 1, "host": "pc", "activity": {"host": "pc", "idle_s": 3, "game": False}}
             def peer_calendar(self): return None
+            def peer_ping(self): return {"v": 1, "host": "pc"}
             def note_peer(self): self.noted += 1
             def set_perf_source(self, source, relay=True): self.source = (source, relay)
             def set_perf_override(self, source, seconds, relay=True): self.override = (source, seconds, relay)
@@ -6069,6 +6153,9 @@ class PerformanceSource(unittest.TestCase):
             st, ct, body = post("p" * 40, {"v": 1, "op": "sample"})
             self.assertEqual((st, ct, json.loads(body)["host"], p.noted), (200, "application/json", "pc", 1))
             self.assertEqual(post("p" * 40, {"v": 1, "op": "sample", "x": 1})[0], 404)     # nothing extra in the request
+            st, ct, body = post("p" * 40, {"v": 1, "op": "ping"})
+            self.assertEqual((st, json.loads(body), p.noted), (200, {"v": 1, "host": "pc"}, 1))   # answered, and not counted as use
+            self.assertEqual(post("kindle-token", {"v": 1, "op": "ping"})[0], 404)
             self.assertEqual(post("p" * 40, {"v": 1, "op": "calendar"})[0], 404)           # a PC has no calendar to give
             self.assertEqual(post("p" * 40, {"v": 1, "op": "source", "source": "mac"})[0], 204)
             self.assertEqual(p.source, ("mac", False))                                      # applied without echoing it back

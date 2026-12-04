@@ -15,7 +15,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import canvas
-from .canvas import BLACK, DARK, MID, WHITE, finish, font, new_canvas
+from .canvas import BLACK, DARK, MID, WHITE, dotted_rrect, finish, font, new_canvas
 
 # Frontlight levels the menu steps through (the panel has 0..24). Single steps while the light is dim, where each level is a big
 # change to the eye; steps of 2 above 8. kindle/inkdock/inkdock.sh has the same list (FL_LEVELS): keep them in sync.
@@ -33,6 +33,7 @@ def _grid(landscape: bool) -> dict[str, tuple[int, int, int, int]]:
         r1 = top
         r2 = r1 + rh + g
         r3 = r2 + rh + g
+        r4, rh4 = r3 + rh + g, 150          # the computers: PC / Mac
         w4 = (W - 2 * M - 3 * g) // 4
         c4 = [(M + i * (w4 + g), M + i * (w4 + g) + w4) for i in range(4)]
         return {
@@ -42,13 +43,15 @@ def _grid(landscape: bool) -> dict[str, tuple[int, int, int, int]]:
             "rotate": (c4[2][0], r2, c4[2][1], r2 + rh), "reconnect": (c4[3][0], r2, c4[3][1], r2 + rh),
             "files": (c4[0][0], r3, c4[0][1], r3 + rh), "exit": (c4[1][0], r3, c4[1][1], r3 + rh),
             "flip": (c4[2][0], r3, c4[2][1], r3 + rh), "close": (c4[3][0], r3, c4[3][1], r3 + rh),
+            "use_pc": (c4[0][0], r4, c4[1][1], r4 + rh4), "use_mac": (c4[2][0], r4, c4[3][1], r4 + rh4),
         }
-    rh = 190
+    rh = 170
     r1 = 190
     r2 = r1 + rh + g
     r3 = r2 + rh + g
     r4 = r3 + rh + g
     r5 = r4 + rh + g
+    r6 = r5 + rh + g
     w2 = (W - 2 * M - g) // 2
     return {
         "bright_minus": (M, r1, M + 220, r1 + rh), "bright_plus": (W - M - 220, r1, W - M, r1 + rh),
@@ -57,6 +60,7 @@ def _grid(landscape: bool) -> dict[str, tuple[int, int, int, int]]:
         "refresh": (M, r3, M + w2, r3 + rh), "rotate": (M + w2 + g, r3, W - M, r3 + rh),
         "files": (M, r4, M + w2, r4 + rh), "exit": (M + w2 + g, r4, W - M, r4 + rh),
         "flip": (M, r5, M + w2, r5 + rh), "close": (M + w2 + g, r5, W - M, r5 + rh),
+        "use_pc": (M, r6, M + w2, r6 + rh), "use_mac": (M + w2 + g, r6, W - M, r6 + rh),
     }
 
 
@@ -91,6 +95,21 @@ PC_BUTTON = {
 }
 
 
+# The computer the Kindle gets its pictures from: one button each, PC and Mac. The menu picture carries the neutral "tap to use"; the Kindle
+# paints the state over it (menu/use-<pc|mac>-<state>.<orientation>[-f].x<X>.y<Y>.png): "showing" (it is on that computer now),
+# "switch" (that one answers too: tap to change), "retry" (it is not answering: tap to look for it again). Tapping does the same in
+# every state (use that computer); the label only says what to expect. kindle/inkdock/inkdock.sh: use_btn_state / use_computer.
+COMPUTERS = {"pc": "PC", "mac": "Mac"}
+USE_STATES = {"use": "tap to use", "showing": "showing now", "switch": "tap to switch", "retry": "not found · tap to retry"}
+
+
+def _use_button(d, box, who: str, state: str) -> None:
+    _button(d, box, COMPUTERS[who], USE_STATES[state], filled=state == "showing", size=40)
+    if state == "retry":   # a dashed outline for the one that is not answering
+        d.rounded_rectangle(box, radius=26, outline=WHITE, width=4)
+        dotted_rrect(d, box, radius=26, fill=BLACK, dash=10, gap=8)
+
+
 def render(landscape: bool, step: int, airplane: bool, flip: bool = False) -> bytes:
     W, H = (1448, 1072) if landscape else (1072, 1448)
     img, d = new_canvas(W, H)
@@ -123,6 +142,8 @@ def render(landscape: bool, step: int, airplane: bool, flip: bool = False) -> by
     _button(d, g["exit"], "Exit", "back to Home", size=42)
     _button(d, g["flip"], "Flip 180°", size=42)
     _button(d, g["close"], "Close menu", "", filled=True, size=42)
+    for who in COMPUTERS:
+        _use_button(d, g[f"use_{who}"], who, "use")
 
     foot = "hold two fingers for 3 s: PC screen mirror  ·  hold one finger for 7 s to exit"
     d.text((W // 2, H - 44), foot, font=font(24, "regular"), fill=MID, anchor="mm")
@@ -135,11 +156,25 @@ def render_pc_button(state: str, landscape: bool, flip: bool = False) -> tuple[b
     box = _grid(landscape)["reconnect"]
     img, d = new_canvas(W, H)
     _button(d, box, *PC_BUTTON[state], size=40)
+    return _piece(img, box, landscape, flip)
+
+
+def render_use_button(who: str, state: str, landscape: bool, flip: bool = False) -> tuple[bytes, int, int]:
+    """A computer button (PC / Mac) alone, as it sits in the finished menu picture: (png, x, y) in panel pixels."""
+    W, H = (1448, 1072) if landscape else (1072, 1448)
+    box = _grid(landscape)[f"use_{who}"]
+    img, d = new_canvas(W, H)
+    _use_button(d, box, who, state)
+    return _piece(img, box, landscape, flip)
+
+
+def _piece(img, box, landscape: bool, flip: bool) -> tuple[bytes, int, int]:
+    """Cut `box` (viewer pixels of `img`) out of its finished picture (rotated, flipped, scaled): (png, x, y) in panel pixels."""
+    W, H = img.size
     mask, md = new_canvas(W, H)
     md.rectangle(box, fill=BLACK)
     full = Image.open(io.BytesIO(finish(img, flip))).convert("L")
-    where = Image.open(io.BytesIO(finish(mask, flip))).convert("L").point(lambda v: 255 if v < 250 else 0).getbbox()
-    x0, y0, x1, y1 = where
+    x0, y0, x1, y1 = Image.open(io.BytesIO(finish(mask, flip))).convert("L").point(lambda v: 255 if v < 250 else 0).getbbox()
     x0, y0, x1, y1 = max(0, x0 - 2), max(0, y0 - 2), min(full.width, x1 + 2), min(full.height, y1 + 2)
     buf = io.BytesIO()
     full.crop((x0, y0, x1, y1)).save(buf, format="PNG", compress_level=9)
@@ -172,6 +207,8 @@ HOPS = {   # shown while one dashboard hands over to another (the screen mirror'
     "pc": ("Opening the PC screen", "Connecting to the PC over Tailscale", "This takes 5 to 30 seconds."),
     "back": ("Back to the dashboard", "Reconnecting to the Mac", "One moment."),
     "wireless": ("Continuing over Wi-Fi", "No computer on the cable: reaching it over Tailscale", "This takes 5 to 30 seconds."),
+    "to-pc": ("Switching to the PC", "Reaching it over Tailscale", "This takes 5 to 30 seconds."),
+    "to-mac": ("Switching to the Mac", "Reaching it over Tailscale", "This takes 5 to 30 seconds."),
 }
 
 
@@ -210,6 +247,12 @@ def write_assets(out: Path) -> list[Path]:
                 p = menu / f"btn-{state}.{name}{'-f' if flip else ''}.x{x}.y{y}.png"
                 p.write_bytes(png)
                 written.append(p)
+            for who in COMPUTERS:
+                for state in ("showing", "switch", "retry"):   # ("use" is in the menu picture)
+                    png, x, y = render_use_button(who, state, landscape, flip)
+                    p = menu / f"use-{who}-{state}.{name}{'-f' if flip else ''}.x{x}.y{y}.png"
+                    p.write_bytes(png)
+                    written.append(p)
             for kind in HOPS:
                 p = menu / f"hop-{kind}.{name}{'-f' if flip else ''}.png"
                 p.write_bytes(render_hop(kind, landscape, flip))

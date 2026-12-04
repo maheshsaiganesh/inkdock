@@ -993,6 +993,36 @@ class Hub:
     def note_peer(self) -> None:
         self.last_peer = time.time()
 
+    def peer_ping(self) -> dict:
+        """Answers `ping` on the peer path: this computer is up (the other one tells its Kindle it can switch here)."""
+        return {"v": 1, "host": self.host}
+
+    PEER_PING_EVERY = 45.0    # s between checks that the other computer answers (only while a Kindle is asking)
+    PEER_PING_FRESH = 150.0   # s a successful check counts
+
+    def computers(self) -> dict | None:
+        """{"pc": up, "mac": up}: this computer, and the other one if it answered a ping lately ([peer] set up). Sent to the Kindle with
+        every picture (X-InkDock-Computers), where the Control Center offers PC / Mac. Never waits: the check runs in the background."""
+        other = "mac" if self.host == "pc" else "pc"
+        out = {self.host: True, other: False}
+        if self.mock or not self.peer.enabled:
+            return out
+        now = time.monotonic()
+        last_ok = getattr(self, "_peer_ok_at", 0.0)
+        out[other] = bool(last_ok) and now - last_ok < self.PEER_PING_FRESH
+        if now - getattr(self, "_peer_ping_at", -1e9) >= self.PEER_PING_EVERY and not getattr(self, "_peer_pinging", False):
+            self._peer_ping_at, self._peer_pinging = now, True
+
+            def check() -> None:
+                try:
+                    got = self.peer.ask("ping", timeout=4.0)
+                    if isinstance(got, dict) and got.get("host") == other:
+                        self._peer_ok_at = time.monotonic()
+                finally:
+                    self._peer_pinging = False
+            threading.Thread(target=check, daemon=True, name="peer-ping").start()
+        return out
+
     def peer_sample(self) -> dict | None:
         """This computer's stats and activity, for the other computer's Performance (answers `sample` on the peer path)."""
         act = {"host": self.host, "idle_s": activity.idle_seconds(), "game": False}

@@ -153,12 +153,13 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
             if not isinstance(body, dict):
                 return self._deny()
             op, mode, minutes = body.get("op"), body.get("mode"), body.get("minutes", 10)
-            answer = {"sample": getattr(provider, "peer_sample", None), "calendar": getattr(provider, "peer_calendar", None)}.get(op)
-            if op in ("sample", "calendar"):   # the other computer reads this one's stats / calendar (Performance source, PC calendar)
+            answer = {"sample": getattr(provider, "peer_sample", None), "calendar": getattr(provider, "peer_calendar", None),
+                      "ping": getattr(provider, "peer_ping", None)}.get(op)
+            if op in ("sample", "calendar", "ping"):   # the other computer reads this one's stats / calendar, or asks whether it is up
                 if body.get("v") != 1 or set(body) != {"v", "op"} or not callable(answer):
                     return self._deny()
                 note = getattr(provider, "note_peer", None)
-                if callable(note):
+                if callable(note) and op != "ping":   # a ping is no use of this server: it must not keep an idle one running
                     note()
                 try:
                     data = answer()
@@ -350,6 +351,8 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                     raise ValueError("invalid effective mode")
                 host_kind = getattr(provider, "host", "")
                 host_kind = host_kind if host_kind in ("pc", "mac") else ""
+                comps = provider.computers() if callable(getattr(provider, "computers", None)) else None   # {"pc": bool, "mac": bool}
+                computers = " ".join(f"{k}={int(bool(comps.get(k)))}" for k in ("pc", "mac")) if comps else ""
                 off_fn = getattr(provider, "utc_offset", None)   # local time of day for the Kindle's night dimming
                 utc_off = off_fn() if callable(off_fn) else None
                 if not isinstance(utc_off, int) or isinstance(utc_off, bool) or abs(utc_off) > 64800:
@@ -391,6 +394,8 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                     self.send_header("X-InkDock-Watch", watch)
                 if host_kind:
                     self.send_header("X-InkDock-Host", host_kind)
+                if computers:
+                    self.send_header("X-InkDock-Computers", computers)   # which computers the Kindle can switch to (Control Center)
                 if utc_off is not None:
                     self.send_header("X-InkDock-Utc-Offset", str(utc_off))
                 if rest:
@@ -431,6 +436,8 @@ def serve(provider, token: str, bind: str, port: int, cert: str = "", key: str =
                 self.send_header("X-InkDock-Watch", watch)
             if host_kind:
                 self.send_header("X-InkDock-Host", host_kind)   # pc | mac: on the Mac the two-finger hold hops to the PC over Tailscale
+            if computers:
+                self.send_header("X-InkDock-Computers", computers)
             if utc_off is not None:
                 self.send_header("X-InkDock-Utc-Offset", str(utc_off))
             if rest:

@@ -442,7 +442,7 @@ auto_pause_resume() {
     return 0
 }
 
-INKDOCK_VERSION="20261203.6"   # bump when this script changes: sent as the User-Agent (inkdock/<version>) so the host's panel can show which script the Kindle runs
+INKDOCK_VERSION="20261203.7"   # bump when this script changes: sent as the User-Agent (inkdock/<version>) so the host's panel can show which script the Kindle runs
 # ---- fetch -------------------------------------------------------------------
 PNG_MAGIC="89 50 4e 47 0d 0a 1a 0a"
 SERVER_REFRESH=""
@@ -455,6 +455,8 @@ TAP_SIDE=next       # which way that tap would have navigated
 TAP_FROM=""         # the view a tap navigated away from, when it landed on the auto slot (to avoid showing the same view again)
 SERVER_CAROUSEL=""     # the host's ordered list of enabled views (X-InkDock-Carousel), validated; empty = keep the configured MODES
 SERVER_HOST=""         # pc | mac: which computer drew the last picture (X-InkDock-Host); kept across fetches, "" = an older host
+SERVER_COMPUTERS=""    # "pc=1 mac=0": the computers that answer now, as the one drawing says (X-InkDock-Computers; "" = an older host)
+PREFER_HOST=""         # pc | mac: the computer chosen in the Control Center ($STATE/prefer.host); over Tailscale it is asked first
 SERVER_INTERACTIVE=""  # 1 only for a short panel-command window; a docked tailnet profile may poll faster
 SERVER_CLIENT_UPDATE="" # SHA-256 of the one fixed, authenticated client file the host offers after a panel request
 SERVER_TAP_RESULT=""   # hit | close | miss: what the host did with a tap on the bus map
@@ -492,7 +494,7 @@ rest_end() {  # a touch on the Kindle: someone is looking at it, whatever the ho
 parse_response_headers() {  # one pass over $CACHE/hdr with shell builtins only (was eight awk processes per fetch)
     # Header names are matched as the host sends them (X-InkDock-Mode) or all lower case; the values are checked below exactly as before.
     [ -n "$CR" ] || CR="$(printf '\r')"
-    ph_reg=""; ph_refresh=""; ph_mode=""; ph_time=""; ph_ttext=""; ph_tap=""; ph_spot=""; ph_cal=""; ph_car=""; ph_inter=""; ph_update=""; ph_etag=""; ph_watch=""; ph_host=""; ph_tzo=""; ph_rest=""
+    ph_reg=""; ph_refresh=""; ph_mode=""; ph_time=""; ph_ttext=""; ph_tap=""; ph_spot=""; ph_cal=""; ph_car=""; ph_inter=""; ph_update=""; ph_etag=""; ph_watch=""; ph_host=""; ph_tzo=""; ph_rest=""; ph_comp=""
     if [ -r "$CACHE/hdr" ]; then
         while IFS= read -r ph_line || [ -n "$ph_line" ]; do
             case "$ph_line" in [Xx]-*:*|[Ee][Tt]ag:*|ETAG:*) ;; *) continue ;; esac
@@ -511,6 +513,7 @@ parse_response_headers() {  # one pass over $CACHE/hdr with shell builtins only 
                 X-InkDock-Client-Update|x-inkdock-client-update)   [ -n "$ph_update" ] || ph_update="$ph_v" ;;
                 X-InkDock-Watch|x-inkdock-watch)                   [ -n "$ph_watch" ] || ph_watch="$ph_v" ;;
                 X-InkDock-Host|x-inkdock-host)                     [ -n "$ph_host" ] || ph_host="$ph_v" ;;
+                X-InkDock-Computers|x-inkdock-computers)           [ -n "$ph_comp" ] || ph_comp="$ph_v" ;;
                 X-InkDock-Regions|x-inkdock-regions)               [ -n "$ph_reg" ] || ph_reg="$ph_v" ;;
                 X-InkDock-Utc-Offset|x-inkdock-utc-offset)         [ -n "$ph_tzo" ] || ph_tzo="$ph_v" ;;
                 X-InkDock-Rest|x-inkdock-rest)                     [ -n "$ph_rest" ] || ph_rest="$ph_v" ;;
@@ -565,6 +568,7 @@ parse_response_headers() {  # one pass over $CACHE/hdr with shell builtins only 
     SERVER_REGIONS="$ph_reg"   # "x,y,w,h,offset,length;..." digits only; checked piece by piece in regions_extract
     case "$SERVER_REGIONS" in *[!0-9,\;]*) SERVER_REGIONS="" ;; esac
     case "$ph_host" in pc|mac) SERVER_HOST="$ph_host" ;; esac   # (absent: keep what the last picture said)
+    case "$ph_comp" in "pc="[01]" mac="[01]) SERVER_COMPUTERS="$ph_comp" ;; *) SERVER_COMPUTERS="" ;; esac   # which can be switched to
     SERVER_WATCH="$ph_watch"   # the host's change code for this picture (Claude view): 1-16 lower-case letters/digits
     case "$SERVER_WATCH" in ""|*[!a-z0-9]*) SERVER_WATCH="" ;; esac
     [ "${#SERVER_WATCH}" -le 16 ] || SERVER_WATCH=""
@@ -773,12 +777,19 @@ fetch_frame() {  # $1 mode, $2 orientation. 0 = new file in $CACHE/next.png; 1 =
         # If the remembered host is a fallback, the first configured host (the PC bundle target) gets one 2-second retry every five minutes.
         f_hp="${URL#https:}"; f_hp="${f_hp#/}"; f_hp="${f_hp#/}"; f_hp="${f_hp%%/*}"; case "$f_hp" in *:*) ;; *) f_hp="$f_hp:443" ;; esac
         f_primary="${TS_HOSTS%% *}"; f_now="$(date +%s)"; f_probe=""
+        [ "$PREFER_HOST" = mac ] && [ -n "$TS_MAC_HOST" ] && f_primary="$TS_MAC_HOST"
+        [ "$PREFER_HOST" = pc ] && [ -n "$TS_PC_HOST" ] && f_primary="$TS_PC_HOST"
         if [ -n "$TS_HOST_CUR" ] && [ "$TS_HOST_CUR" != "$f_primary" ] && [ "$f_now" -ge "${TS_PRIMARY_NEXT:-0}" ] && [ "${NAV_FETCH:-0}" != 1 ]; then
             f_probe="$f_primary"; TS_PRIMARY_NEXT=$(( f_now + TS_PRIMARY_RECHECK ))
         fi
         f_done=""; rc=7; err="no TS_HOSTS"; f_list="$f_probe $TS_HOST_CUR $TS_HOSTS"; f_macpic=""
-        if [ "$SCREEN_ON" = 1 ] && [ -n "$TS_MAC_HOST" ]; then   # the mirror needs the PC: the computer that said it is the Mac goes last
-            f_l=""; for f_h in $f_list; do [ "$f_h" = "$TS_MAC_HOST" ] || f_l="$f_l $f_h"; done; f_list="$f_l $TS_MAC_HOST"
+        # The computer wanted: the PC for the mirror, else the one chosen in the Control Center (none: the first that answers, as before).
+        # Its address goes first and the other one's last, once each is known from its X-InkDock-Host.
+        f_want=""; [ "$SCREEN_ON" = 1 ] && f_want=pc; [ -z "$f_want" ] && f_want="$PREFER_HOST"
+        if [ "$f_want" = pc ] && [ -n "$TS_MAC_HOST" ]; then
+            f_l=""; for f_h in $f_list; do [ "$f_h" = "$TS_MAC_HOST" ] || f_l="$f_l $f_h"; done; f_list="$TS_PC_HOST $f_l $TS_MAC_HOST"
+        elif [ "$f_want" = mac ]; then
+            f_l=""; for f_h in $f_list; do [ "$f_h" = "$TS_PC_HOST" ] || f_l="$f_l $f_h"; done; f_list="$TS_MAC_HOST $f_l $TS_PC_HOST"
         fi
         for f_h in $f_list; do
             case " $f_done " in *" $f_h "*) continue ;; esac
@@ -786,12 +797,17 @@ fetch_frame() {  # $1 mode, $2 orientation. 0 = new file in $CACHE/next.png; 1 =
             f_ct="$connect_timeout"; f_mt="$max_time"
             [ "$f_h" = "$f_probe" ] && { f_ct=2; f_mt=4; }
             err="$("$CURL" --socks5-hostname "127.0.0.1:$TS_PORT" --connect-to "$f_hp:$f_h:${f_hp##*:}" --connect-timeout "$f_ct" --max-time "$f_mt" "$@" 2>&1)"; rc=$?
-            if [ "$rc" -eq 0 ] && [ "$SCREEN_ON" = 1 ] && grep -qi '^x-inkdock-host: *mac' "$CACHE/hdr" 2>/dev/null; then
-                # the Mac answered the mirror (it can only say the mirror shows the PC): keep its picture as the fallback, ask the next one
-                [ "$TS_MAC_HOST" = "$f_h" ] || log "tailnet: $f_h is the Mac; the screen mirror asks the other computers first"
-                TS_MAC_HOST="$f_h"; f_macpic="$f_h"
+            if [ "$rc" -eq 0 ]; then   # learn which computer this address is
+                if grep -qi '^x-inkdock-host: *mac' "$CACHE/hdr" 2>/dev/null; then f_is=mac; TS_MAC_HOST="$f_h"
+                elif grep -qi '^x-inkdock-host: *pc' "$CACHE/hdr" 2>/dev/null; then f_is=pc; TS_PC_HOST="$f_h"; else f_is=""; fi
+            fi
+            if [ "$rc" -eq 0 ] && [ -n "$f_want" ] && [ -n "$f_is" ] && [ "$f_is" != "$f_want" ] && [ -z "$f_macpic" ]; then
+                # the other computer answered (for the mirror the Mac can only say the mirror shows the PC): keep its picture as the
+                # fallback and ask the next one
+                log "tailnet: $f_h is the $f_is; asking the $f_want first"
+                f_macpic="$f_h"
                 mv -f "$CACHE/hdr" "$CACHE/hdr.mac" 2>/dev/null; mv -f "$CACHE/next.png" "$CACHE/next.mac" 2>/dev/null
-                rc=7; err="the Mac answered the screen mirror"; continue
+                rc=7; err="the $f_is answered, the $f_want is wanted"; continue
             fi
             if [ "$rc" -eq 0 ]; then
                 [ "$TS_HOST_CUR" = "$f_h" ] || log "tailnet: pictures come from $f_h"
@@ -802,7 +818,7 @@ fetch_frame() {  # $1 mode, $2 orientation. 0 = new file in $CACHE/next.png; 1 =
         done
         if [ "$rc" -ne 0 ] && [ -n "$f_macpic" ]; then   # no PC: show what the Mac said (its notice), and try the PC again next time
             mv -f "$CACHE/hdr.mac" "$CACHE/hdr" 2>/dev/null && mv -f "$CACHE/next.mac" "$CACHE/next.png" 2>/dev/null && rc=0
-            [ "$TS_HOST_CUR" = "$f_macpic" ] || log "tailnet: no other computer answered; showing the Mac's picture"
+            [ "$TS_HOST_CUR" = "$f_macpic" ] || log "tailnet: the ${f_want:-other computer} did not answer; showing the picture of $f_macpic"
             TS_HOST_CUR="$f_macpic"
         fi
         rm -f "$CACHE/hdr.mac" "$CACHE/next.mac"
@@ -1133,7 +1149,7 @@ usb_drive_mode() {  # make the Kindle appear as a USB drive to whatever is on th
 # daemon runs ONLY while this dashboard is up (the EXIT trap stops it), with --shields-up so nothing on the tailnet can connect in.
 # Its state (this Kindle's identity on the tailnet) is used from RAM and copied back to inkdock/ts when it changed, so the daemon holds
 # no file on the USB partition open. The binaries themselves are too big for RAM (/tmp is 64 MB) and run from the partition.
-TS_DIR="${INKDOCK_TS_DIR:-$SRC/ts}"; TS_RUN="$BASE/ts"; TS_HOST_CUR=""; TS_MAC_HOST=""; ts_next=0
+TS_DIR="${INKDOCK_TS_DIR:-$SRC/ts}"; TS_RUN="$BASE/ts"; TS_HOST_CUR=""; TS_MAC_HOST=""; TS_PC_HOST=""; ts_next=0
 ts_cli() { "$TS_DIR/tailscale" --socket="$TS_RUN/tailscaled.sock" "$@"; }
 ts_pid() { tp="$(cat "$STATE/ts.pid" 2>/dev/null)"; [ -n "$tp" ] && kill -0 "$tp" 2>/dev/null && printf '%s' "$tp"; }
 ts_save_state() {  # RAM -> USB partition, only when it changed (first login, key rotation) and the partition is mounted
@@ -2175,9 +2191,7 @@ menu_btn_state() {
 menu_btn_paint() {  # $1 = state; sets MENU_BTN to what the button on screen now says
     MENU_BTN=reconnect
     [ "$1" = reconnect ] && return 0
-    if [ -z "$MENU_XY" ]; then
-        MENU_XY=0; { [ "$REGIONS" = yes ] || "$EIPS" 2>&1 | grep -q -e '-x'; } && MENU_XY=1
-    fi
+    menu_xy_probe
     [ "$MENU_XY" = 1 ] || return 0
     for mb_f in "$BASE/menu/btn-$1.$orient$FSFX".x*.y*.png; do
         [ -f "$mb_f" ] || return 0
@@ -2187,6 +2201,64 @@ menu_btn_paint() {  # $1 = state; sets MENU_BTN to what the button on screen now
         return 0
     done
 }
+# The computer row: PC and Mac, each "showing" (pictures come from it now), "switch" (it answers too) or "retry" (it does not answer, as
+# far as the one drawing knows). The states are pieces painted over the menu picture's neutral "tap to use", like the PC button's.
+use_btn_state() {  # $1 = pc|mac -> showing | switch | retry
+    if [ -n "$LOCAL_DIR" ]; then   # the Mac's pushed pictures: no live computer is drawing
+        [ "$1" = mac ] && echo showing || echo retry; return 0
+    fi
+    if [ "$SERVER_HOST" = "$1" ] && [ "${fail_n:-1}" -eq 0 ]; then echo showing; return 0; fi
+    if [ "${fail_n:-1}" -eq 0 ]; then
+        case " $SERVER_COMPUTERS " in *" $1=1 "*) echo switch; return 0 ;; esac
+    fi
+    echo retry
+}
+menu_xy_probe() {  # once: can this eips paint a piece at an offset (the menu's state pieces)?
+    [ -n "$MENU_XY" ] && return 0
+    MENU_XY=0; { [ "$REGIONS" = yes ] || "$EIPS" 2>&1 | grep -q -e '-x'; } && MENU_XY=1
+}
+use_btn_paint() {
+    menu_xy_probe
+    [ "$MENU_XY" = 1 ] || return 0
+    for ub_who in pc mac; do
+        ub_st="$(use_btn_state "$ub_who")"
+        for ub_f in "$BASE/menu/use-$ub_who-$ub_st.$orient$FSFX".x*.y*.png; do
+            [ -f "$ub_f" ] || break
+            ub_xy="${ub_f##*/use-$ub_who-$ub_st.$orient$FSFX.x}"; ub_x="${ub_xy%%.y*}"; ub_y="${ub_xy#*.y}"; ub_y="${ub_y%.png}"
+            is_uint "$ub_x" && is_uint "$ub_y" && "$EIPS" -g "$ub_f" -x "$ub_x" -y "$ub_y" >/dev/null 2>&1
+            break
+        done
+    done
+}
+prefer_load() {  # the computer chosen in the Control Center, kept across hops and restarts
+    PREFER_HOST="$(cat "$STATE/prefer.host" 2>/dev/null)"
+    case "$PREFER_HOST" in pc|mac) ;; *) PREFER_HOST="" ;; esac
+}
+use_computer() {  # $1 = pc|mac, tapped in the Control Center. 0 = carry on in this loop; 1 = this loop ends (a hop or the auto watcher)
+    echo "$1" > "$STATE/prefer.host"; PREFER_HOST="$1"
+    if [ -n "$LOCAL_DIR" ]; then   # the Mac's pushed pictures
+        [ "$1" = mac ] && return 0
+        log "menu: use the PC -> leaving the pushed pictures to look for it (cable, then Tailscale)"
+        echo "$PROFILE" > "$STATE/reconnect.req"; return 1
+    fi
+    if [ "$LINK" = tailnet ]; then   # the next fetch asks that computer first and keeps to it (the other one only if it does not answer)
+        log "menu: use the $1 (over Tailscale)"
+        TS_PRIMARY_NEXT=0; [ "$SERVER_HOST" = "$1" ] || TS_HOST_CUR=""
+        [ "$SERVER_HOST" = "$1" ] && [ "$fail_n" -gt 0 ] && reconnect_link
+        return 0
+    fi
+    if [ "$SERVER_HOST" = "$1" ]; then   # the one on the cable: nothing to switch; not answering -> the usual reconnect
+        [ "$fail_n" -gt 0 ] && reconnect_link
+        return 0
+    fi
+    if wireless_ok && [ "$PROFILE" != "$WIRELESS_PROFILE" ]; then   # the other computer: reach it over Tailscale, it first
+        HANDOFF_TO="$WIRELESS_PROFILE"; HOP_NOW=1; HOP_KIND="to-$1"; SCREEN_ON=0; handoff_mark
+        log "menu: use the $1 -> continuing on '$WIRELESS_PROFILE' (Tailscale), the $1 first"
+        return 1
+    fi
+    log "menu: use the $1: there is no wireless profile on this Kindle to reach it (python -m inkdock bundle tailnet)"
+    return 0
+}
 menu_paint() {
     paint_wait
     m_step="$(fl_idx "$(fl_now)")"
@@ -2194,6 +2266,7 @@ menu_paint() {
     [ -f "$m_img" ] || { log "menu: missing $m_img (copy the menu folder to /inkdock)"; return 1; }
     "$EIPS" -g "$m_img" >/dev/null 2>&1
     menu_btn_paint "$(menu_btn_state)"
+    use_btn_paint
 }
 
 menu_hit() {  # name of the button under the tap
@@ -2215,7 +2288,7 @@ reload_now() {  # the menu's Refresh: pick up whatever was copied to the Kindle 
     load_config
 }
 
-menu_loop() {  # sets MENU_RESULT = close | refresh | files | exit | reconnect (MENU_BTN says what the PC button showed)
+menu_loop() {  # sets MENU_RESULT = close | refresh | files | exit | reconnect | use_pc | use_mac (MENU_BTN: what the PC button showed)
     MENU_RESULT=close; MENU_ROTATED=0
     IN_MENU=1; menu_run; IN_MENU=0
 }
@@ -2244,6 +2317,8 @@ menu_run() {
                     files)        MENU_RESULT=files; break ;;
                     exit)         MENU_RESULT=exit; break ;;
                     reconnect)    MENU_RESULT=reconnect; break ;;
+                    use_pc)       MENU_RESULT=use_pc; break ;;
+                    use_mac)      MENU_RESULT=use_mac; break ;;
                     close)        break ;;
                 esac ;;
             swipe) break ;;                       # swiping down from the top-center again closes it
@@ -2354,6 +2429,7 @@ run_loop() {
     fail_since=0; lost_shown=0; last_ok="$start_ts"; clock_tries=0; link_check_at=$(( start_ts + LINK_CHECK_SECONDS )); link_state=""; link_beats=0
     cycle_at=0; [ "$AUTO_CYCLE_SECONDS" -gt 0 ] && cycle_at=$(( start_ts + AUTO_CYCLE_SECONDS ))
     auto_pause_until=0; shown_mode=""
+    prefer_load
     mirror_resume
     while :; do
         [ "$HOP_NOW" = 1 ] && return 0   # the two-finger hold hands over to another profile (the EXIT trap starts it)
@@ -2522,6 +2598,9 @@ run_loop() {
                         menu_loop
                         case "$MENU_RESULT" in
                             exit)    log "menu: exit"; : > "$STATE/$PROFILE.nostart"; return 0 ;;
+                            use_pc|use_mac)   # the computer row: get the pictures from that one
+                                     use_computer "${MENU_RESULT#use_}" || return 0
+                                     force_full=1; NAV_FETCH=1; break ;;
                             reconnect) if [ "$MENU_BTN" = back ] && [ "$SCREEN_ON" = 1 ]; then   # the button read "Back to dashboard"
                                          log "menu: back to the dashboard"; screen_leave; force_full=1; break
                                      fi
