@@ -22,6 +22,9 @@ from .log import log   # noqa: F401  (re-exported: older imports use canvas.log)
 NATIVE_W, NATIVE_H = 1072, 1448      # the design canvas (portrait)
 PANEL = [NATIVE_W, NATIVE_H]          # the Kindle's own panel (portrait); set_panel() from [display] kindle / panel
 BLACK, DARK, MID, LIGHT, PALE, WHITE = 0, 68, 136, 204, 238, 255
+# Lines that frame and divide (on the panel's 16 greys, 17 apart): two steps darker than MID / LIGHT, which looked washed out on e-ink.
+BORDER = 102   # the dotted outline of every widget panel (was MID)
+RULE = 170     # grid lines, row separators and title rules (calendar, reminders, assignments, bus, charts) (was LIGHT)
 
 FONT_DIR = Path(__file__).resolve().parent / "fonts"
 _WEIGHTS = {"light": "Poppins-Light.ttf", "regular": "Poppins-Regular.ttf",
@@ -86,7 +89,7 @@ def set_landscape_rotation(deg: int) -> None:
 
 # ---- primitives -------------------------------------------------------------
 
-def dotted_line(d, p0, p1, fill=MID, dash=4, gap=5, width=1) -> None:
+def dotted_line(d, p0, p1, fill=BORDER, dash=4, gap=5, width=1) -> None:
     (x0, y0), (x1, y1) = p0, p1
     if y0 == y1:
         x = x0
@@ -100,7 +103,7 @@ def dotted_line(d, p0, p1, fill=MID, dash=4, gap=5, width=1) -> None:
             y += dash + gap
 
 
-def dotted_rrect(d, box, radius=18, fill=MID, dash=4, gap=5) -> None:
+def dotted_rrect(d, box, radius=18, fill=BORDER, dash=4, gap=5) -> None:
     """Dotted rounded rectangle (the faceplate's panel outline)."""
     x0, y0, x1, y1 = box
     r = radius

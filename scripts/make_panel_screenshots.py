@@ -77,6 +77,7 @@ def main() -> int:
     def connected(hub):
         hub.last_req = (time.time() - 4, "auto", "performance", True, False)   # the Kindle asked 4 s ago, on Auto, landscape
         hub.last_client = gui._kindle_script_version()
+        hub.presence._forced_enabled = True   # (a --mock hub never rests) resting on, someone at the keyboard
 
     try:
         with ExitStack() as st:

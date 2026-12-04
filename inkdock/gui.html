@@ -131,7 +131,7 @@ const get=u=>fetch(u).then(r=>r.json());
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function say(t,ms=6000){const m=$('toast');m.textContent=t;m.style.display='block';clearTimeout(say.t);say.t=setTimeout(()=>m.style.display='none',ms)}
 const ago=s=>s==null?'never':s<90?s+' s ago':Math.round(s/60)+' min ago';
-const LABEL={performance:'Performance',weather:'Weather',bus:'Bus',calendar:'Calendar',claude:'Claude'},CAL={day:'Day',week:'Week',agenda:'Reminders',assignments:'Assignments'};
+const LABEL={performance:'Performance',weather:'Weather',bus:'Bus',calendar:'Calendar',claude:'Claude / Codex',screen:'Screen mirror',month:'Month',assignments:'Assignments',agenda:'Reminders'},CAL={day:'Day',week:'Week',agenda:'Reminders',assignments:'Assignments'};
 let st={},view='performance',orient='landscape',calview='day',busy=false,again=false,cfgDone=false;
 
 /* ---- tabs ---- */
@@ -158,7 +158,10 @@ async function unpin(){const r=await post('/api/pin',{mode:null});say(r.error?r.
 const kv=(k,v)=>`<div class="kv"><span>${k}</span><span>${v}</span></div>`;
 async function stat(){try{st=await get('/api/status');const l=st.last_request;
  $('now').innerHTML=kv('Showing',l?`${esc(LABEL[l.showing]||l.showing)} · ${l.landscape?'landscape':'portrait'}`:'nothing yet')+kv('Last picture',l?ago(l.age_s):'never')
-  +kv('Cable',st.link.up?`up · ${esc(st.link.interface)}`:'not connected')+kv('Server',`${st.server.rss_mb} MB · ${Math.round(st.server.uptime_s/60)} min up`);
+  +kv('Cable',st.link.up?`up · ${esc(st.link.interface)}`:'not connected')
+  +(st.rest?kv('Resting',!st.rest.enabled?'off':st.rest.state=='sleep'?`deeply · idle ${Math.round(st.rest.idle_s/60)} min`:st.rest.state=='away'?`yes · idle ${Math.round(st.rest.idle_s/60)} min`:'no · someone is here'):'')
+  +(st.peer?kv(esc(st.peer.name),st.peer.age_s==null?'not heard from yet':st.peer.age_s<90?`stats ${st.peer.age_s} s ago`:`last stats ${Math.round(st.peer.age_s/60)} min ago`):'')
+  +kv('Server',`${st.server.rss_mb} MB · ${Math.round(st.server.uptime_s/60)} min up`);
  $('pinrow').innerHTML=st.pinned?`<div class="note" style="margin:12px 0 0"><span>Pinned: <b>${esc(LABEL[st.pinned.mode]||st.pinned.mode)}</b> · ${Math.ceil(st.pinned.left_s/60)} min left</span><button class="btn sm" onclick="unpin()">Release</button></div>`:'';
  const ab=st.about||{};$('about').innerHTML=kv('System',esc(ab.platform))+kv('Python',esc(ab.python))+kv('Kindle script',(st.client&&st.client.version)?`${esc(st.client.version)}${st.client.repo&&st.client.version!==st.client.repo?` · this checkout has ${esc(st.client.repo)}`:''}`:(st.last_request?'older client (sends no version)':'no Kindle seen yet'))+kv('Control panel',esc(ab.panel))+kv('Config file',`<span class="sm">${esc(ab.config)}</span>`)+kv('Server log',`<span class="sm">${esc(ab.log)}</span>`);
  const x=st.sensors||{};$('hostn').textContent=st.host=='mac'?'Mac':'PC';

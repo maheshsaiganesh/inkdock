@@ -1,7 +1,7 @@
 """Faceplate-style panels shared by the modes: line / bar-history / value tile / pacing / network."""
 from __future__ import annotations
 
-from .canvas import (BLACK, DARK, LIGHT, MID, bar_history, brackets, dotted_line, dotted_rrect, font, fit,
+from .canvas import (BLACK, DARK, LIGHT, MID, RULE, bar_history, brackets, dotted_line, dotted_rrect, font, fit,
                      line_graph, tw)
 from .frames import FrameStats
 
@@ -32,7 +32,7 @@ def panel_line(d, box, label, value, series, lo=0.0, hi=100.0, *, fill_under=Fal
     _label(d, box, label)
     _value(d, box, value)
     gx0, gy0, gx1, gy1 = box[0] + 24, box[1] + HDR, box[2] - 24, box[3] - 22
-    dotted_line(d, (gx0, (gy0 + gy1) // 2), (gx1, (gy0 + gy1) // 2), fill=LIGHT)
+    dotted_line(d, (gx0, (gy0 + gy1) // 2), (gx1, (gy0 + gy1) // 2), fill=RULE)
     line_graph(d, (gx0, gy0, gx1, gy1), list(series), lo, hi, width=3, fill_under=fill_under)
 
 

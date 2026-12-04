@@ -20,6 +20,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   mirrored, **Reconnect PC** when the PC is not found (Kindle script 20261203.5, with the rebuilt menu pictures).
 - A cover for InkDock in the Kindle's library, inline in the scriptlet (`# Icon:`), for the bundle and the KPM package.
 - `scripts/make_panel_screenshots.py` renders the control panel screenshots with a connected (synthetic) Kindle.
+- The Claude / Codex view scrolls: a long task, reply or request is no longer cut off; drag up or down on it on the Kindle (script
+  20261203.6), with a scroll bar beside it. Replies keep up to 6000 characters, commands 2000 and plans 3000.
+- Control panel: a Resting section (on/off, when, music), the live screen-mirror switch, resting state and the other computer in
+  "On the Kindle"; the Claude settings became "AI agents" (Claude Code, Codex). The Mac app gets Edit (copy / paste) and View > Reload.
 
 ### Changed
 - The mirror notices display changes sooner (`[screen] poll` 0.4 s, `min_interval` 0.3 s).
@@ -28,6 +32,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The install guide's jailbreak step now links to the Kindle Modding guide instead of describing a method.
 - `scripts/privacy_check.py --added` judges only the lines a change adds.
 - The Kindle's own view changes (its timed carousel, Auto again after a pause) no longer count as someone touching it, so it still rests.
+- Widget outlines and the calendar / reminders / assignments / bus rules are two grey steps darker, so they show on e-ink.
 - `tests/run_all.sh` runs the auto-watcher scenarios in five parallel groups: a full run takes about 80 s instead of about 5 min.
 
 ### Fixed
