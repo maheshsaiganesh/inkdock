@@ -201,13 +201,23 @@ FIELDS = {
     "bus.backdrop": _f("bool", "Street-map backdrop", True, "Bus", "A faint OpenStreetMap behind the routes.", restart=True),
     "units.temperature": _f("select", "Temperature", "fahrenheit", "Units", options=["fahrenheit", "celsius"]),
     "units.time_format": _f("select", "Clock", "12h", "Units", options=["12h", "24h"]),
-    "claude.enabled": _f("bool", "Show the Claude view", True, "Claude",
+    "claude.enabled": _f("bool", "Show Claude Code", True, "AI agents",
                          "While Claude Code is working on this computer the Kindle shows its progress first, and its permission requests "
-                         "with Allow / Deny. Needs `python -m inkdock claude-setup` once."),
-    "codex.enabled": _f("bool", "Include Codex in the task view", True, "Claude",
-                         "Shows the newest local Codex task in the same view while it is active. Reads session files only; no setup or account access is needed."),
-    "refresh.claude": _f("int", "Claude", 30, "How often the Kindle refreshes",
+                         "with Allow / Deny. A long task or reply scrolls: drag up or down on it. Needs `python -m inkdock claude-setup` once."),
+    "codex.enabled": _f("bool", "Show Codex", True, "AI agents",
+                         "The newest local Codex task in the same view while it is active (Claude / Codex buttons when both are). "
+                         "Reads session files only; no setup or account access is needed."),
+    "refresh.claude": _f("int", "Claude / Codex", 30, "How often the Kindle refreshes",
                          "A Kindle with the current script hears about changes at once; this is only the fallback.", unit="seconds"),
+    "presence.enabled": _f("bool", "Rest the Kindle when nobody is around", True, "Resting",
+                           "Nobody at either computer (keyboard and mouse idle, no touch on the Kindle, no game, no music): the Kindle "
+                           "repaints less often, turns its light down and skips cleanup flashes. It wakes within seconds when you are back."),
+    "presence.away_after": _f("int", "Rest after", 300, "Resting", "Without input on either computer or a touch on the Kindle.", unit="seconds"),
+    "presence.sleep_after": _f("int", "Rest deeper after", 1800, "Resting", "Pictures every 30 minutes instead of every 5.", unit="seconds"),
+    "presence.media_counts": _f("bool", "Music playing counts as someone here", True, "Resting"),
+    "screen.stream": _f("bool", "Live screen mirror", True, "Screen mirror",
+                        "A Kindle with a current script gets only the changed parts of the screen, painted quickly while it changes. "
+                        "Off: whole pictures. Hold two fingers on the Kindle for 3 s (or Menu > PC screen) to open the mirror."),
     "wired.auto_eject": _f("bool", "Hand the Kindle over automatically", False, "Cable",
                            "When the Kindle shows up as a drive, eject it so it starts the live view by itself.", restart=True),
 }
@@ -436,6 +446,14 @@ def status(hub, ip: str) -> dict:
         out["pinned"] = {"mode": pin[0], "left_s": int(pin[1] - time.monotonic())}
     import platform
     out["client"] = {"version": getattr(hub, "last_client", ""), "repo": _kindle_script_version()}
+    pres = getattr(hub, "presence", None)
+    if pres is not None:   # resting: what the Kindle was last told, and how long nobody has been around
+        out["rest"] = {"enabled": bool(pres.enabled()), "state": getattr(hub, "rest_shown", "") or "", "idle_s": int(pres.idle())}
+    pl = getattr(hub, "peer", None)
+    if pl is not None and getattr(pl, "enabled", False):   # the other computer ([peer]): when its stats last arrived
+        smp = getattr(pl, "_sample", None)
+        out["peer"] = {"name": "Mac" if hub.host == "pc" else "PC",
+                       "age_s": int(time.monotonic() - smp[0]) if isinstance(smp, tuple) and smp and smp[0] else None}
     out["about"] = {"platform": platform.platform(terse=True), "python": platform.python_version(), "config": str(config.ROOT / "config.toml"),
                     "log": str(config.ROOT / "logs" / "server.log"), "panel": "127.0.0.1 only"}
     from . import metrics

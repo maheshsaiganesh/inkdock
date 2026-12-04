@@ -206,7 +206,7 @@ def _describe(tool: str, tin: dict, cwd: str) -> dict:
         except ValueError:
             return p
     if tool == "Bash":
-        return {"title": "Run this command?", "body": _clip(tin.get("command", ""), 600), "why": _clip(tin.get("description", ""), 200), "mono": True}
+        return {"title": "Run this command?", "body": _clip(tin.get("command", ""), 2000), "why": _clip(tin.get("description", ""), 200), "mono": True}
     if tool in ("Edit", "MultiEdit"):
         return {"title": "Edit this file?", "body": rel(tin.get("file_path")), "why": "", "mono": True}
     if tool == "Write":
@@ -220,11 +220,11 @@ def _describe(tool: str, tin: dict, cwd: str) -> dict:
     if tool == "AskUserQuestion":
         qs = tin.get("questions") if isinstance(tin.get("questions"), list) else []
         q = qs[0] if qs and isinstance(qs[0], dict) else {}
-        return {"title": "Claude is asking you", "body": _clip(q.get("question", ""), 400), "why": "Answer in " + _app(), "mono": False}
+        return {"title": "Claude is asking you", "body": _clip(q.get("question", ""), 1000), "why": "Answer in " + _app(), "mono": False}
     if tool == "ExitPlanMode":
-        return {"title": "Claude has a plan ready", "body": _clip(tin.get("plan", ""), 400), "why": "Review it in " + _app(), "mono": False}
+        return {"title": "Claude has a plan ready", "body": _clip(tin.get("plan", ""), 3000), "why": "Review it in " + _app(), "mono": False}
     name = tool.split("__")[-1] if tool.startswith("mcp__") else tool
-    return {"title": f"Use {name}?", "body": _clip(json.dumps(tin, ensure_ascii=False), 400), "why": "", "mono": True}
+    return {"title": f"Use {name}?", "body": _clip(json.dumps(tin, ensure_ascii=False), 1000), "why": "", "mono": True}
 
 
 def handle(ev: dict) -> str | None:
@@ -285,7 +285,7 @@ def handle(ev: dict) -> str | None:
             if ev.get("notification_type") == "idle_prompt":
                 s["state"] = "your_turn"
         elif name in ("Stop", "StopFailure"):
-            s.update(state="your_turn", message=_clip(ev.get("last_assistant_message", ""), 1500), stopped_at=now)
+            s.update(state="your_turn", message=_clip(ev.get("last_assistant_message", ""), 6000), stopped_at=now)
             _clear_pending(sid, now, everything=True)
         elif name == "SessionEnd":
             s.update(state="ended", ended=True)

@@ -40,13 +40,31 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         return text.split(separator: "\n").last.flatMap { URL(string: String($0)) }
     }
 
+    @objc func reload(_ sender: Any?) { web.reload() }   // View > Reload (⌘R): picks up a restarted server without reopening the app
+
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
 }
 
 let app = NSApplication.shared
-let menu = NSMenu(), item = NSMenuItem(), sub = NSMenu()
-sub.addItem(withTitle: "Quit InkDock", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-item.submenu = sub; menu.addItem(item); app.mainMenu = menu
 let delegate = App(); app.delegate = delegate
+// Menus: without an Edit menu macOS sends no ⌘C / ⌘V / ⌘A to the page, so the settings' text fields could not be pasted into.
+func submenu(_ title: String, _ items: [(String, Selector?, String)]) -> NSMenuItem {
+    let top = NSMenuItem(), m = NSMenu(title: title)
+    for (t, sel, key) in items {
+        if t == "-" { m.addItem(.separator()); continue }
+        m.addItem(withTitle: t, action: sel, keyEquivalent: key)
+    }
+    top.submenu = m
+    return top
+}
+let menu = NSMenu()
+menu.addItem(submenu("InkDock", [("Quit InkDock", #selector(NSApplication.terminate(_:)), "q")]))
+menu.addItem(submenu("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("-", nil, ""),
+                              ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
+                              ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")]))
+let view = submenu("View", [("Reload", #selector(App.reload(_:)), "r")])
+view.submenu?.items.first?.target = delegate
+menu.addItem(view)
+app.mainMenu = menu
 app.setActivationPolicy(.regular)
 app.run()
