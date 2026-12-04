@@ -44,6 +44,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `tests/run_all.sh` runs the auto-watcher scenarios in five parallel groups: a full run takes about 80 s instead of about 5 min.
 
 ### Fixed
+- Control panel: every view name and setting value is shown capitalized ("Screen mirror", "Auto", "PC", "12-hour"), never as an
+  internal name. The README's control panel and Control Center media show the current panel and the PC / Mac row.
 - The control panel no longer calls the Kindle's files "not present" while the Kindle is not mounted as a drive.
 - The "Performance shows" setting's menu is no longer squeezed to nothing by its help text.
 - The change watch no longer gives up when something on the way (seen over Tailscale) drops held requests: it holds for less time.

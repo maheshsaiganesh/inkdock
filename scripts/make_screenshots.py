@@ -18,6 +18,7 @@ import argparse
 import io
 import json
 import sys
+import time
 from datetime import date, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -188,7 +189,18 @@ def live_bus(args):
     b = json.loads(Path(args.bus_config).read_text(encoding="utf-8"))
     real = {**b, "stops": [str(x) for x in args.bus_stops], "map_bounds": [float(x) for x in args.bus_bounds],
             "backdrop": True, "backdrop_strength": float(b.get("backdrop_strength", 0.9))}
+    snap = Path(args.bus_snapshot) if getattr(args, "bus_snapshot", None) else None
+    if snap is not None and snap.is_file():   # a saved live reading: the same picture every run, at any hour
+        import pickle
+        data = pickle.loads(snap.read_bytes())
+        print(f"  bus data from {snap} (saved {time.strftime('%Y-%m-%d %H:%M', time.localtime(data.fetched_at))})")
+        return real, data
     data = bus.BusClient(real["routes"], real["stops"], real["api"]).refresh()
+    if snap is not None and data.vehicles and not data.error:   # keep this live reading for later runs (only one with buses on it)
+        import pickle
+        snap.parent.mkdir(parents=True, exist_ok=True)
+        snap.write_bytes(pickle.dumps(data))
+        print(f"  saved this live bus reading to {snap}")
     if not data.routes or data.error:
         raise SystemExit(f"--bus-config: the transit API gave no usable data ({data.error or 'no routes'})")
     print(f"  live bus data: {len(data.routes)} routes, {len(data.vehicles)} buses")
@@ -367,6 +379,7 @@ def main() -> int:
     ap.add_argument("--bus-stops", nargs=2, default=None, help="the two stop ids shown as A and B")
     ap.add_argument("--bus-bounds", nargs=4, default=None, help="map window: south west north east (degrees)")
     ap.add_argument("--desktop", help="a screenshot (png/jpg) for the screen mirror instead of the synthetic editor")
+    ap.add_argument("--bus-snapshot", help="with --bus-config: reuse this saved live reading, or save the next one with buses on it")
     args = ap.parse_args()
     if args.bus_config and not (args.bus_stops and args.bus_bounds):
         ap.error("--bus-config needs --bus-stops and --bus-bounds")

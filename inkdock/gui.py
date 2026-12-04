@@ -180,7 +180,7 @@ FIELDS = {
     "smart.mac_game_detect": _f("bool", "Detect games from GPU load (Mac)", True, "Smart switching",
                                 "No frame-rate counter exists on macOS, so 35% GPU load for 30 s counts as a game."),
     "performance.source": _f("select", "Performance shows", "auto", "Smart switching",
-                             "auto: the computer running a game, otherwise the one you used last. Needs [peer] on both computers. "
+                             "Auto: the computer running a game, otherwise the one you used last. Needs [peer] on both computers. "
                              "On the Kindle, the PC and Mac buttons on Performance override this for 20 minutes.", options=["auto", "pc", "mac"]),
     "smart.idle_modes": _f("order", "Idle rotation", ["calendar", "weather", "bus"], "Smart switching",
                            "The views Auto cycles through when nothing else is going on. Switch one off to skip it; drag to change the order.",
